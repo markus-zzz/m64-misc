@@ -8,9 +8,6 @@ line prefixed by a colored tag identifying its source.
 
 Full MCU-driven workflow:
 
-  0. Fresh start: reboot the MCU so every run begins from a clean state, then
-     wait for the USB serial to re-enumerate and re-sync to the prompt:
-         uart:~$ kernel reboot cold
   1. Unmount the SD on the MCU so the host sees it as USB mass storage:
          uart:~$ m64 sd unmount
   2. On the HOST: mount the SD (device resolved via fstab), copy the FPGA
@@ -23,15 +20,17 @@ Full MCU-driven workflow:
   3. Re-mount the SD on the MCU and list it:
          uart:~$ m64 sd mount
          uart:~$ m64 sd ls
-  4. Drive the FPGA bring-up command sequence (program, reset, download BIOS,
-     release reset, set grid color).
+  4. Reboot the MCU as the final step. On startup it programs the FPGA and
+     loads the BIOS from the SD by itself. Keep monitoring after the USB
+     serial re-enumerates:
+         uart:~$ kernel reboot cold
 
 The FPGA port is a passive monitor throughout. All traffic flows through each
 spawn's `logfile_read` so output stays interleaved.
 
 Usage:
     ./serial_monitor.py --fpga-bin ./out/fpga.bin --bios-bin ./out/bios.bin
-    ./serial_monitor.py --skip-sd-copy ...   # skip SD copy, drive FPGA only
+    ./serial_monitor.py --skip-sd-copy ...   # skip SD copy, reboot only
 
 NOTE: the SD mount/copy/unmount steps assume `--mount-point` is configured in
 fstab so the current user can `mount`/`umount` it without specifying a device
@@ -128,59 +127,12 @@ def host_note(text):
 
 BY_ID_DIR = "/dev/serial/by-id"
 
-
-def resolve_mcu_device(spec):
-    """Resolve the MCU serial device to a *stable* path when possible.
-
-    The problem this solves: on `kernel reboot` the USB CDC-ACM device drops
-    and re-enumerates. If something still holds the old /dev/ttyACMn node open
-    at that instant, the kernel assigns the next free name (ttyACM0 -> ttyACM1),
-    so reopening a hard-coded ttyACMn fails. The /dev/serial/by-id/ symlink is
-    derived from the USB serial number and therefore stays constant across
-    re-enumeration, so we prefer it.
-
-    `spec` may be:
-      * a /dev/serial/by-id/... path  -> returned as-is (already stable)
-      * a /dev/ttyACMn path           -> mapped to its by-id symlink if one
-                                         exists, else returned unchanged
-      * "auto"                        -> auto-detect the ZEPHYR ModRetro M64
-                                         by-id symlink
-
-    Returns a device path (string). The returned by-id path is itself a
-    symlink that the OS re-resolves on every open(), so passing it to
-    open_port() after a reboot transparently follows the device.
-    """
-    # Explicit by-id path: trust it.
-    if spec != "auto" and spec.startswith(BY_ID_DIR):
-        return spec
-
-    # Build a map of real tty -> by-id symlink, plus the Zephyr/ModRetro one.
-    byid_for_tty = {}
-    zephyr_byid = None
-    try:
-        for name in os.listdir(BY_ID_DIR):
-            link = os.path.join(BY_ID_DIR, name)
-            try:
-                target = os.path.realpath(link)
-            except OSError:
-                continue
-            byid_for_tty[target] = link
-            if "ZEPHYR" in name or "ModRetro" in name:
-                zephyr_byid = link
-    except FileNotFoundError:
-        byid_for_tty = {}
-
-    if spec == "auto":
-        if zephyr_byid:
-            return zephyr_byid
-        # Fall back to the first ttyACM* if auto-detection found no symlink.
-        if os.path.exists("/dev/ttyACM0"):
-            return "/dev/ttyACM0"
-        return "/dev/ttyACM0"
-
-    # A concrete ttyACMn path: prefer its stable by-id symlink if present.
-    real = os.path.realpath(spec)
-    return byid_for_tty.get(real, spec)
+# Default devices. These by-id symlinks are derived from the USB serial number,
+# so they stay constant when the MCU's CDC-ACM device re-enumerates on reboot
+# (a hard-coded /dev/ttyACMn would not). The OS re-resolves the symlink on every
+# open().
+DEFAULT_MCU = f"{BY_ID_DIR}/usb-ZEPHYR_ModRetro_M64_3434511700340036-if00"
+DEFAULT_FPGA = f"{BY_ID_DIR}/usb-FTDI_FT232R_USB_UART_AB0JTHM8-if00-port0"
 
 
 def open_port(device, baud):
@@ -359,26 +311,6 @@ def sd_copy_workflow(spawn, args):
     return True
 
 
-def fpga_sequence(spawn, args):
-    """Drive the FPGA bring-up commands using the on-SD basenames."""
-    fpga_name = os.path.basename(args.fpga_bin)
-    bios_name = os.path.basename(args.bios_bin)
-
-    commands = [
-        (f"m64 fpga program /SD:/{fpga_name}", "Load default design into FPGA"),
-        ("m64 fpga write32 0x10000000 1",      "Assert reset for soft CPU"),
-        (f"m64 fpga write 0x10010000 /SD:/{bios_name}",
-         "Download soft CPU firmware"),
-        ("m64 fpga write32 0x10000000 0",      "De-assert reset for soft CPU"),
-        ("m64 fpga write32 0x20000010 0xffffff", "Grid color set to white"),
-    ]
-    for cmd, desc in commands:
-        if not mcu_send(spawn, cmd, args.cmd_timeout, desc):
-            _annotate(spawn, "aborting FPGA sequence")
-            return False
-    return True
-
-
 def sync_prompt(spawn, timeout=10):
     """Nudge the shell with CR and wait for the prompt. Returns True on sync.
 
@@ -429,10 +361,9 @@ def reconnect_mcu(old_ser, old_spawn, args, use_color, deadline):
 
     host_note(f"waiting for MCU ({args.mcu}) to re-enumerate after reboot...")
     while time.monotonic() < deadline:
-        # Re-resolve every attempt: the by-id symlink is recreated by udev
-        # once the re-enumerated device is ready, and will point at whatever
-        # ttyACMn the kernel assigned (ttyACM0, ttyACM1, ...).
-        device = resolve_mcu_device(args.mcu)
+        # The by-id symlink is recreated by udev once the re-enumerated
+        # device is ready, so keep retrying until the open succeeds.
+        device = args.mcu
         try:
             ser, spawn = open_port(device, args.mcu_baud)
         except (serial.SerialException, OSError):
@@ -448,21 +379,10 @@ def reconnect_mcu(old_ser, old_spawn, args, use_color, deadline):
     return None, None
 
 
-def command_loop(spawn, ser, stop_event, args, use_color, mcu_holder):
-    """
-    Drive the MCU. The very first action is a `kernel reboot` so every run
-    starts from a clean MCU state. After the reboot we reopen the (re-
-    enumerated) serial port, re-sync to the prompt, run the SD copy workflow,
-    then the FPGA bring-up sequence. Finally fall back to passive monitoring.
-
-    `mcu_holder` is a dict shared with main() so that main's cleanup always
-    closes whatever serial object is current (it changes across the reboot).
-    """
-    # Sync to the current prompt before rebooting.
-    sync_prompt(spawn)
-
-    # 1. Fresh start: reboot the MCU.
-    _annotate(spawn, f">>> Fresh start: kernel reboot {args.reboot_type}")
+def reboot_mcu(spawn, ser, stop_event, args, use_color, mcu_holder):
+    """Send `kernel reboot`, reconnect to the re-enumerated port, and return
+    the new spawn (or None on failure). Updates mcu_holder."""
+    _annotate(spawn, f">>> Final step: kernel reboot {args.reboot_type}")
     try:
         spawn.send(f"kernel reboot {args.reboot_type}".encode() + b"\r")
     except OSError as exc:
@@ -471,32 +391,49 @@ def command_loop(spawn, ser, stop_event, args, use_color, mcu_holder):
     # The port drops here; give the device a moment to actually reset.
     time.sleep(args.reboot_settle)
 
-    # 2. Reconnect to the re-enumerated USB serial device.
     deadline = time.monotonic() + args.reconnect_timeout
     ser, spawn = reconnect_mcu(ser, spawn, args, use_color, deadline)
     if spawn is None:
-        return
+        return None
     mcu_holder["ser"] = ser
     mcu_holder["spawn"] = spawn
+    return spawn
 
-    # 3. Re-sync to the fresh prompt.
-    if not sync_prompt(spawn, timeout=args.reconnect_timeout):
-        _annotate(spawn, "could not sync to prompt after reboot; monitoring")
+
+def command_loop(spawn, ser, stop_event, args, use_color, mcu_holder):
+    """
+    Drive the MCU: sync to the prompt, run the SD copy workflow, then
+    `kernel reboot` the MCU as the last step. The MCU programs the FPGA and
+    loads the BIOS from the SD on startup. After the reboot the
+    (re-enumerated) serial port is reopened and monitored passively.
+
+    If the SD copy fails, the MCU is left as-is (no reboot) so
+    the failure state can be inspected.
+
+    `mcu_holder` is a dict shared with main() so that main's cleanup always
+    closes whatever serial object is current (it changes across the reboot).
+    """
+    # 1. Sync to the current prompt.
+    if not sync_prompt(spawn):
+        _annotate(spawn, "could not sync to prompt; monitoring")
         monitor_loop("MCU", spawn, stop_event)
         return
 
-    # 4. SD copy workflow.
+    # 2. SD copy workflow.
     if not args.skip_sd_copy:
         if not sd_copy_workflow(spawn, args):
-            _annotate(spawn, "SD copy workflow failed; not running FPGA sequence")
+            _annotate(spawn, "SD copy workflow failed; not rebooting")
             monitor_loop("MCU", spawn, stop_event)
             return
     else:
         _annotate(spawn, "skipping SD copy (--skip-sd-copy)")
 
-    # 5. FPGA bring-up sequence.
+    # 3. Reboot the MCU; on startup it programs the FPGA and loads the BIOS
+    #    from the SD by itself. Keep monitoring the new port.
     if not stop_event.is_set():
-        fpga_sequence(spawn, args)
+        spawn = reboot_mcu(spawn, ser, stop_event, args, use_color, mcu_holder)
+        if spawn is None:
+            return
 
     _annotate(spawn, "<<< sequence complete; monitoring")
     monitor_loop("MCU", spawn, stop_event)
@@ -520,16 +457,12 @@ def main():
         description="Interleaved serial monitor + MCU command driver for the "
                     "ModRetro M64 (MCU + FPGA)."
     )
-    parser.add_argument("--mcu", default="auto",
-                        help="MCU serial device. 'auto' (default) resolves the "
-                             "stable /dev/serial/by-id/ symlink for the ZEPHYR "
-                             "ModRetro M64 so the port is followed across "
-                             "reboot re-enumeration. May also be an explicit "
-                             "/dev/serial/by-id/... or /dev/ttyACMn path (a "
-                             "ttyACMn path is still mapped to its by-id symlink "
-                             "when one exists).")
-    parser.add_argument("--fpga", default="/dev/ttyUSB0",
-                        help="FPGA serial device (default: /dev/ttyUSB0)")
+    parser.add_argument("--mcu", default=DEFAULT_MCU,
+                        help=f"MCU serial device (default: {DEFAULT_MCU}). "
+                             "Use a stable /dev/serial/by-id/... path so the "
+                             "port is followed across reboot re-enumeration.")
+    parser.add_argument("--fpga", default=DEFAULT_FPGA,
+                        help=f"FPGA serial device (default: {DEFAULT_FPGA})")
     parser.add_argument("--mcu-baud", type=int, default=115200,
                         help="MCU baud rate (default: 115200)")
     parser.add_argument("--fpga-baud", type=int, default=115200,
@@ -553,7 +486,7 @@ def main():
                              f"(default: {DEFAULT_CMD_TIMEOUT})")
     parser.add_argument("--reboot-type", default="cold",
                         choices=("cold", "warm"),
-                        help="Argument to `kernel reboot` issued first "
+                        help="Argument to the final `kernel reboot` "
                              "(default: cold)")
     parser.add_argument("--reboot-settle", type=float, default=2.0,
                         help="Seconds to wait after sending reboot before "
@@ -562,7 +495,7 @@ def main():
                         help="Max seconds to wait for the MCU USB serial to "
                              "re-enumerate after reboot (default: 30.0)")
     parser.add_argument("--skip-sd-copy", action="store_true",
-                        help="Skip the SD unmount/copy/remount; drive FPGA only")
+                        help="Skip the SD unmount/copy/remount; reboot only")
     parser.add_argument("--no-color", action="store_true",
                         help="Disable ANSI colored labels")
     args = parser.parse_args()
@@ -570,15 +503,8 @@ def main():
     use_color = not args.no_color
     _HOST_WRITER = LabelWriter("HOST", use_color=use_color)
 
-    # Resolve the MCU spec ('auto' or a ttyACMn path) to a stable by-id symlink
-    # for the initial open. args.mcu is left as the original spec so the
-    # post-reboot reconnect can re-resolve it against the fresh symlink.
-    mcu_device = resolve_mcu_device(args.mcu)
-    if mcu_device != args.mcu:
-        _HOST_WRITER.note(f"MCU resolved: {args.mcu} -> {mcu_device}")
-
     ports = [
-        ("MCU", mcu_device, args.mcu_baud),
+        ("MCU", args.mcu, args.mcu_baud),
         ("FPGA", args.fpga, args.fpga_baud),
     ]
 

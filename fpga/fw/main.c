@@ -397,9 +397,10 @@ int main(void) {
     uint32_t curr_joybus = *R_JOYBUS;
     int8_t joy_x = (curr_joybus >> 8) & 0xff;
     int8_t joy_y = curr_joybus & 0xff;
-    uart_print("\rjoybus: 0x%8x x=%2x y=%2x", curr_joybus, joy_x, joy_y);
 
     if (curr_joybus == 0xffffffff) continue;
+
+    uart_print("\rjoybus: 0x%8x x=%2x y=%2x", curr_joybus, joy_x, joy_y);
 
     pos_x += joy_x << 12;
     pos_x = MAX(0, pos_x);
