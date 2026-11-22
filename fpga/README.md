@@ -39,6 +39,7 @@ Bus register map
 ================
 
 | 0x1000_0000 | System ctrl (resets) |
+| 0x1000_000c | Git SHA for FPGA     |
 | 0x1000_0010 | OSD ctrl             |
 | 0x1000_0100 | N64 Ctrlr #0         |
 | 0x1000_0104 | N64 Ctrlr #1         |

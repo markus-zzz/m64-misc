@@ -1,5 +1,8 @@
 `default_nettype none
 
+`ifndef FPGA_BUILD_GIT_SHA
+`define FPGA_BUILD_GIT_SHA 32'h0
+`endif
 
 module top #(
   parameter string BIOS_INIT_FILE = "bios.vh" // For simulation only (HW loads the BIOS via SPI)
@@ -88,6 +91,7 @@ module top #(
   logic [31:0] scratch_ram_rdata;
   always_comb begin
     casex (bus_addr)
+      32'h1000_000c: bus_rdata = `FPGA_BUILD_GIT_SHA;
       32'h1000_0100: bus_rdata = joybus_rdata; // Ctrl #0
       32'h1000_0104: bus_rdata = joybus_rdata; // Ctrl #1
       32'h1000_0108: bus_rdata = joybus_rdata; // Ctrl #2

@@ -379,6 +379,7 @@ int main(void) {
 
   psram_dump_mode_regs();
 
+
 // XXX: Speed up RAM test :)
 #undef MiB
 #define MiB 1024 * 32

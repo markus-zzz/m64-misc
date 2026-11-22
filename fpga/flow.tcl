@@ -37,7 +37,17 @@ synth_ip [get_ips hdmi_gth_tx]
 
 read_xdc io.xdc
 
-synth_design -top top
+# Git SHA: 7 hex digits of the commit, with a leading "8" if the tree is dirty, else "0".
+# Fits in 32 bits, so it can be read back from the bus register at 0x1000_000c.
+set gitSha [string trim [exec git describe --abbrev=7 --always --dirty]]
+if {[string match "*-dirty" $gitSha]} {
+  set gitSha "8[string range $gitSha 0 end-6]"
+} else {
+  set gitSha "0$gitSha"
+}
+puts "FPGA_BUILD_GIT_SHA = $gitSha"
+
+synth_design -top top -verilog_define "FPGA_BUILD_GIT_SHA=32'h$gitSha"
 write_checkpoint -force $outputDir/post_synth.dcp
 report_utilization -file $outputDir/post_synth_util.rpt
 
