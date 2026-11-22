@@ -282,9 +282,9 @@ void psram_dump_mode_regs() {
     uart_print_raw("PSRAM%1x:", ps_idx);
     for (unsigned i = 0; i < sizeof(mr_idxs) / sizeof(mr_idxs[0]); i++) {
       unsigned mr_idx = mr_idxs[i];
-      volatile uint32_t *addr =
-          (volatile uint32_t *)(0x58000000 + 0x10000000 * ps_idx + 0x100 * mr_idx);
-      uart_print_raw(" MR%1x=0x%2x", mr_idx, *addr >> 16);
+      volatile uint8_t *mr_addr =
+          (volatile uint8_t *)(0x58000000 + 0x10000000 * ps_idx + 0x100 * mr_idx);
+      uart_print_raw(" MR%1x=0x%2x", mr_idx, *mr_addr);
     }
     uart_print("");
   }
@@ -373,10 +373,8 @@ int main(void) {
 
   // Enable x16 mode for all four PSRAMs
   for (unsigned i = 0; i < 4; i++) {
-    volatile uint32_t *psram_mr8 = (volatile uint32_t *)(0x58000800 + i * 0x10000000);
-    uint8_t mr8 = (*psram_mr8) >> 16;
-    mr8 |= 0x40;
-    *psram_mr8 = mr8;
+    volatile uint8_t *psram_mr8 = (volatile uint8_t *)(0x58000800 + i * 0x10000000);
+    *psram_mr8 |= 0x40; // Enable x16
   }
 
   psram_dump_mode_regs();

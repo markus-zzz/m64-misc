@@ -256,6 +256,10 @@ module top #(
   logic [31:0] psram_1_rdata;
   logic [31:0] psram_2_rdata;
   logic [31:0] psram_3_rdata;
+  logic [7:0] psram_0_cfg_rdata;
+  logic [7:0] psram_1_cfg_rdata;
+  logic [7:0] psram_2_cfg_rdata;
+  logic [7:0] psram_3_cfg_rdata;
   logic psram_0_ack;
   logic psram_1_ack;
   logic psram_2_ack;
@@ -337,9 +341,13 @@ module top #(
       32'h2xxx_xx08: cpu_mem_rdata = {30'h0, hdmi_ddc_i2c_scl, clk_ctr_scl};
       32'h2xxx_xx0c: cpu_mem_rdata = {30'h0, hdmi_ddc_i2c_sca, clk_ctr_sda};
       32'h2xxx_xx1c: cpu_mem_rdata = {29'h0, gt_stat}; // GT TX status bits
+      32'h58xx_xxxx: cpu_mem_rdata = psram_0_cfg_rdata;
       32'h5xxx_xxxx: cpu_mem_rdata = psram_0_rdata;
+      32'h68xx_xxxx: cpu_mem_rdata = psram_1_cfg_rdata;
       32'h6xxx_xxxx: cpu_mem_rdata = psram_1_rdata;
+      32'h78xx_xxxx: cpu_mem_rdata = psram_2_cfg_rdata;
       32'h7xxx_xxxx: cpu_mem_rdata = psram_2_rdata;
+      32'h88xx_xxxx: cpu_mem_rdata = psram_3_cfg_rdata;
       32'h8xxx_xxxx: cpu_mem_rdata = psram_3_rdata;
       32'h9xxx_xxxx: cpu_mem_rdata = joybus_rdata;
       default: cpu_mem_rdata = 0;
@@ -520,6 +528,13 @@ module top #(
     .clk(clk),
     .rst(rst | ~psram_mmcm_locked),
     .clk_90deg(clk_psram),
+    // ---- CFG interface ----
+    .cfg_addr(cpu_mem_addr[11:8]),
+    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_rdata(psram_0_cfg_rdata),
+    .cfg_wstrb(|cpu_mem_wstrb),
+    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h58)),
+    .cfg_ack(/* same as bus_ack for now */),
     // ---- BUS interface ----
     .bus_addr(cpu_mem_addr),
     .bus_wdata(cpu_mem_wdata),
@@ -537,6 +552,13 @@ module top #(
     .clk(clk),
     .rst(rst | ~psram_mmcm_locked),
     .clk_90deg(clk_psram),
+    // ---- CFG interface ----
+    .cfg_addr(cpu_mem_addr[11:8]),
+    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_rdata(psram_1_cfg_rdata),
+    .cfg_wstrb(|cpu_mem_wstrb),
+    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h68)),
+    .cfg_ack(/* same as bus_ack for now */),
     // ---- BUS interface ----
     .bus_addr(cpu_mem_addr),
     .bus_wdata(cpu_mem_wdata),
@@ -554,6 +576,13 @@ module top #(
     .clk(clk),
     .rst(rst | ~psram_mmcm_locked),
     .clk_90deg(clk_psram),
+    // ---- CFG interface ----
+    .cfg_addr(cpu_mem_addr[11:8]),
+    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_rdata(psram_2_cfg_rdata),
+    .cfg_wstrb(|cpu_mem_wstrb),
+    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h78)),
+    .cfg_ack(/* same as bus_ack for now */),
     // ---- BUS interface ----
     .bus_addr(cpu_mem_addr),
     .bus_wdata(cpu_mem_wdata),
@@ -571,6 +600,13 @@ module top #(
     .clk(clk),
     .rst(rst | ~psram_mmcm_locked),
     .clk_90deg(clk_psram),
+    // ---- CFG interface ----
+    .cfg_addr(cpu_mem_addr[11:8]),
+    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_rdata(psram_3_cfg_rdata),
+    .cfg_wstrb(|cpu_mem_wstrb),
+    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h88)),
+    .cfg_ack(/* same as bus_ack for now */),
     // ---- BUS interface ----
     .bus_addr(cpu_mem_addr),
     .bus_wdata(cpu_mem_wdata),

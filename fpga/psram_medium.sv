@@ -5,6 +5,13 @@ module psram_medium (
   input  wire        rst,
   input  wire        clk_90deg,
 
+  // ---- CFG interface ----
+  input wire   [3:0] cfg_addr,
+  input wire   [7:0] cfg_wdata,
+  output logic [7:0] cfg_rdata,
+  input wire         cfg_valid,
+  input wire         cfg_wstrb,
+  output logic       cfg_ack,
   // ---- BUS interface ----
   input wire [31:0]   bus_addr,
   input wire [31:0]   bus_wdata,
@@ -261,12 +268,10 @@ module psram_medium (
         end
       end
       S_IDLE: begin
-        if (bus_valid) begin
-          if (|bus_wstrb) begin
-            next_state = bus_addr[27] ? S_MODE_WRITE0 : S_SYNC_WRITE0;
-          end else begin
-            next_state = bus_addr[27] ? S_MODE_READ0 : S_SYNC_READ0;
-          end
+        if (cfg_valid) begin
+          next_state = cfg_wstrb ? S_MODE_WRITE0 : S_MODE_READ0;
+        end else if (bus_valid) begin
+          next_state = |bus_wstrb ? S_SYNC_WRITE0 : S_SYNC_READ0;
         end
       end
       //
@@ -275,7 +280,7 @@ module psram_medium (
       S_MODE_READ0: begin
         frame_start_valid = 1;
         tx_load_en = 1;
-        tx_load = '{8'h40, 8'h40, 8'h00, 8'h00, 8'h00, bus_addr[15:8], 8'h00, 8'h00};
+        tx_load = '{8'h40, 8'h40, 8'h00, 8'h00, 8'h00, {4'h0, cfg_addr[3:0]}, 8'h00, 8'h00};
         frame_tx_off_ = 3;
         frame_rx_on_ = 6;
         next_state = S_MODE_READ1;
@@ -292,7 +297,7 @@ module psram_medium (
       S_MODE_WRITE0: begin
         frame_start_valid = 1;
         tx_load_en = 1;
-        tx_load = '{8'hC0, 8'hC0, 8'h00, 8'h00, 8'h00, bus_addr[15:8], bus_wdata[7:0], 8'h00};
+        tx_load = '{8'hC0, 8'hC0, 8'h00, 8'h00, 8'h00, {4'h0, cfg_addr[3:0]}, cfg_wdata, 8'h00};
         frame_tx_off_ = 3;
         next_state = S_MODE_WRITE1;
       end
@@ -352,6 +357,7 @@ module psram_medium (
     endcase
   end
 
+  assign cfg_rdata = rx_shift[0][7:0];
   assign bus_rdata = {rx_shift[0], rx_shift[1]};
 
 endmodule
