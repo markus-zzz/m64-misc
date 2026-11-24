@@ -228,10 +228,13 @@ module psram_medium (
   // A0 = CA[7:0]
   assign array_addr[7:0] = bus_addr[8:1];
 
-  typedef enum logic [3:0] {
-    S_INIT, S_GRST0, S_GRST1, S_IDLE, S_MODE_READ0, S_MODE_READ1,
-    S_MODE_WRITE0, S_MODE_WRITE1, S_SYNC_READ0, S_SYNC_READ1, S_SYNC_WRITE0,
-    S_SYNC_WRITE1, S_SYNC_WRITE2, S_ACK, S_WAIT
+  typedef enum logic [4:0] {
+    S_INIT, S_GRST0, S_GRST1, S_IDLE,
+    S_MODE_READ0, S_MODE_READ1,
+    S_MODE_WRITE0, S_MODE_WRITE1,
+    S_SYNC_READ0, S_SYNC_READ1, S_SYNC_READ2,
+    S_SYNC_WRITE0, S_SYNC_WRITE1, S_SYNC_WRITE2, S_SYNC_WRITE3,
+    S_MODE_ACK, S_ACK, S_WAIT
   } state_t;
   state_t state, next_state;
 
@@ -245,6 +248,7 @@ module psram_medium (
 
     frame_start_valid = 0;
     frame_stop_valid = 0;
+    cfg_ack = 0;
     bus_ack = 0;
     tx_load_en = 0; // XXX: Should rename to frame_start or something;
     tx_load = '{default: 0};
@@ -288,7 +292,7 @@ module psram_medium (
       S_MODE_READ1: begin
         if (rx_cntr == 2) begin
           frame_stop_valid = 1;
-          next_state = S_ACK;
+          next_state = S_MODE_ACK;
         end
       end
       //
@@ -304,7 +308,7 @@ module psram_medium (
       S_MODE_WRITE1: begin
         if (frame_cntr == 3) begin
           frame_stop_valid = 1;
-          next_state = S_ACK;
+          next_state = S_MODE_ACK;
         end
       end
       //
@@ -320,6 +324,12 @@ module psram_medium (
       end
       S_SYNC_READ1: begin
         if (rx_cntr == 2) begin
+          next_state = S_SYNC_READ2;
+        end
+      end
+      S_SYNC_READ2: begin
+        bus_ack = 1;
+        if (rx_cntr == 9) begin
           frame_stop_valid = 1;
           next_state = S_ACK;
         end
@@ -329,23 +339,32 @@ module psram_medium (
       //
       S_SYNC_WRITE0: begin
         frame_start_valid = 1;
-        frame_tx_off_ = 7;
+        frame_tx_off_ = 6 + 8;
         tx_load_en = 1;
         tx_load = '{8'h80, 8'h80, array_addr[31:24], array_addr[23:16], array_addr[15:8], array_addr[7:0], 8'h00, 8'h00};
         next_state = S_SYNC_WRITE1;
       end
       S_SYNC_WRITE1: begin
-        if (frame_cntr == 6) begin
-          tx_load_en = 1;
-          tx_load = '{bus_wdata[31:16], bus_wdata[15:0], 8'h00, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00};
+        if (frame_cntr == 5) begin
+          bus_ack = 1; // XXX: bus_pump ?
           next_state = S_SYNC_WRITE2;
         end
       end
       S_SYNC_WRITE2: begin
-        if (frame_cntr == 7) begin
-          frame_stop_valid = 1;
-          next_state = S_ACK;
+        bus_ack = 1;
+        tx_load_en = 1;
+        tx_load = '{bus_wdata[31:16], bus_wdata[15:0], 8'h00, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00};
+        if (frame_cntr == 6 + 8 - 1) begin
+          next_state = S_SYNC_WRITE3;
         end
+      end
+      S_SYNC_WRITE3: begin
+        frame_stop_valid = 1;
+        next_state = S_ACK;
+      end
+      S_MODE_ACK: begin
+        cfg_ack = 1;
+        next_state = S_WAIT;
       end
       S_ACK: begin
         bus_ack = 1;

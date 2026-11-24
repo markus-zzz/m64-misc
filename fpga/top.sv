@@ -254,6 +254,7 @@ module top #(
   logic [3:0]  cpu_mem_wstrb;
   logic [31:0] cpu_mem_rdata;
   logic [31:0] ram_rdata;
+  logic [31:0] ram_wdata;
   logic [31:0] rom_rdata;
 
   logic [31:0] psram_0_rdata;
@@ -283,6 +284,7 @@ module top #(
   );
 
   // CPU RAM
+  assign ram_wdata = cpu_pcpi_insn_rd_psram ? cpu_psram_rdata : cpu_mem_wdata;
   genvar gi;
   generate
     for (gi = 0; gi < 4; gi = gi + 1) begin : ram
@@ -291,22 +293,38 @@ module top #(
           .DATA_WIDTH(8)
       ) u_ram (
           .clk (clk),
-          .addr(cpu_mem_addr[31:2]),
+          .addr(mstate == M_REQ || mstate == M_WR ? cpu_psram_ram_addr[31:2] : cpu_mem_addr[31:2]),
           .rd_data(ram_rdata[(gi+1)*8-1:gi*8]),
-          .wr_data(cpu_mem_wdata[(gi+1)*8-1:gi*8]),
-          .wr_en  (cpu_mem_wstrb[gi] && (cpu_mem_valid && cpu_mem_addr[31:28] == 4'h1))
+          .wr_data(ram_wdata[(gi+1)*8-1:gi*8]),
+          .wr_en  (cpu_pcpi_insn_rd_psram ? cpu_psram_ack : cpu_mem_wstrb[gi] && (cpu_mem_valid && cpu_mem_addr[31:28] == 4'h1))
       );
     end
   endgenerate
 
   // CPU
+  logic        cpu_pcpi_valid;
+  logic [31:0] cpu_pcpi_insn;
+  logic [31:0] cpu_pcpi_rs1;
+  logic [31:0] cpu_pcpi_rs2;
+  logic        cpu_pcpi_wait;
+  logic        cpu_pcpi_ready;
   picorv32 #(
       .COMPRESSED_ISA(1),
+      .ENABLE_PCPI(1),
       .ENABLE_MUL(1),
       .ENABLE_DIV(1)
   ) u_cpu (
       .clk(clk),
       .resetn(~rst),
+      // Pico Co-Processor Interface (PCPI)
+      .pcpi_valid(cpu_pcpi_valid),
+      .pcpi_insn (cpu_pcpi_insn),
+      .pcpi_rs1  (cpu_pcpi_rs1),
+      .pcpi_rs2  (cpu_pcpi_rs2),
+      .pcpi_wr   (1'b0),
+      .pcpi_rd   (32'h0),
+      .pcpi_wait (cpu_pcpi_wait),
+      .pcpi_ready(cpu_pcpi_ready),
       // PicoRV32 Native Memory Interface
       .mem_valid(cpu_mem_valid),
       .mem_instr(cpu_mem_instr),
@@ -316,6 +334,78 @@ module top #(
       .mem_wstrb(cpu_mem_wstrb),
       .mem_rdata(cpu_mem_rdata)
   );
+
+  logic cpu_pcpi_insn_rd_psram, cpu_pcpi_insn_wr_psram;
+  assign cpu_pcpi_insn_rd_psram = cpu_pcpi_valid && (cpu_pcpi_insn == 32'h44b5200b);
+  assign cpu_pcpi_insn_wr_psram = cpu_pcpi_valid && (cpu_pcpi_insn == 32'h44b5100b);
+
+  logic [31:0] cpu_psram_addr;
+  logic [31:0] cpu_psram_ram_addr;
+  logic [31:0] cpu_psram_wdata;
+  logic [31:0] cpu_psram_rdata;
+  logic [31:0] cpu_psram_0_rdata;
+  logic [31:0] cpu_psram_1_rdata;
+  logic [31:0] cpu_psram_2_rdata;
+  logic [31:0] cpu_psram_3_rdata;
+  logic        cpu_psram_req;
+  logic        cpu_psram_rdy;
+  logic        cpu_psram_ack;
+  logic        cpu_psram_0_ack;
+  logic        cpu_psram_1_ack;
+  logic        cpu_psram_2_ack;
+  logic        cpu_psram_3_ack;
+
+  always_comb begin
+    case (cpu_psram_addr[31:28])
+      4'h5: begin
+        cpu_psram_rdata = cpu_psram_0_rdata;
+        cpu_psram_ack = cpu_psram_0_ack;
+      end
+      4'h6: begin
+        cpu_psram_rdata = cpu_psram_1_rdata;
+        cpu_psram_ack = cpu_psram_1_ack;
+      end
+      4'h7: begin
+        cpu_psram_rdata = cpu_psram_2_rdata;
+        cpu_psram_ack = cpu_psram_2_ack;
+      end
+      default/* 4'h8 */: begin
+        cpu_psram_rdata = cpu_psram_3_rdata;
+        cpu_psram_ack = cpu_psram_3_ack;
+      end
+    endcase
+  end
+
+  // ---- burst write engine (mirrors geom_front / rast_top) ----
+  typedef enum logic [1:0] { M_IDLE, M_REQ, M_WR, M_RDY } mst_t;
+  mst_t              mstate;
+  logic [2:0]   beat;
+
+  assign cpu_psram_addr  = cpu_pcpi_rs2;
+  assign cpu_psram_wdata = ram_rdata;
+  assign cpu_psram_ram_addr = {cpu_pcpi_rs1[31:5], beat[2:0], 2'b00};
+  assign cpu_psram_req = (mstate == M_REQ);
+  assign cpu_psram_rdy = 1'b1;
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      mstate <= M_IDLE; beat <= 0;
+    end else begin
+      case (mstate)
+        M_IDLE: if (cpu_pcpi_insn_rd_psram | cpu_pcpi_insn_wr_psram) begin beat <= 0; mstate <= M_REQ; end
+        M_REQ:  if (cpu_psram_rdy) begin beat <= 0; mstate <= M_WR; end
+        M_WR:   if (cpu_psram_ack) begin // XXX: cpu_psram_pmp for pump?
+                  beat <= beat + 1'b1;
+                  if (beat == 7) begin mstate <= M_RDY; end
+                end
+        M_RDY: mstate <= M_IDLE;
+        default: mstate <= M_IDLE;
+      endcase
+    end
+  end
+
+  assign cpu_pcpi_wait = (mstate != M_IDLE);
+  assign cpu_pcpi_ready = (mstate == M_RDY);
 
   // ---------------------------------------------------------------------------
   // GT TX status, synchronized into the CPU clock domain for readback.
@@ -538,14 +628,14 @@ module top #(
     .cfg_rdata(psram_0_cfg_rdata),
     .cfg_wstrb(|cpu_mem_wstrb),
     .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h58)),
-    .cfg_ack(/* same as bus_ack for now */),
+    .cfg_ack(psram_0_ack),
     // ---- BUS interface ----
-    .bus_addr(cpu_mem_addr),
-    .bus_wdata(cpu_mem_wdata),
-    .bus_rdata(psram_0_rdata),
-    .bus_wstrb(cpu_mem_wstrb),
-    .bus_valid(cpu_mem_valid && (cpu_mem_addr[31:28] == 4'h5)),
-    .bus_ack(psram_0_ack),
+    .bus_addr(cpu_psram_addr),
+    .bus_wdata(cpu_psram_wdata),
+    .bus_rdata(cpu_psram_0_rdata),
+    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h5)),
+    .bus_ack(cpu_psram_0_ack),
     // ---- PSRAM pins ----
     .ps_clk(ps0_clk),
     .ps_cen(ps0_cen),
@@ -562,14 +652,14 @@ module top #(
     .cfg_rdata(psram_1_cfg_rdata),
     .cfg_wstrb(|cpu_mem_wstrb),
     .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h68)),
-    .cfg_ack(/* same as bus_ack for now */),
+    .cfg_ack(psram_1_ack),
     // ---- BUS interface ----
-    .bus_addr(cpu_mem_addr),
-    .bus_wdata(cpu_mem_wdata),
-    .bus_rdata(psram_1_rdata),
-    .bus_wstrb(cpu_mem_wstrb),
-    .bus_valid(cpu_mem_valid && (cpu_mem_addr[31:28] == 4'h6)),
-    .bus_ack(psram_1_ack),
+    .bus_addr(cpu_psram_addr),
+    .bus_wdata(cpu_psram_wdata),
+    .bus_rdata(cpu_psram_1_rdata),
+    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h6)),
+    .bus_ack(cpu_psram_1_ack),
     // ---- PSRAM pins ----
     .ps_clk(ps1_clk),
     .ps_cen(ps1_cen),
@@ -586,14 +676,14 @@ module top #(
     .cfg_rdata(psram_2_cfg_rdata),
     .cfg_wstrb(|cpu_mem_wstrb),
     .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h78)),
-    .cfg_ack(/* same as bus_ack for now */),
+    .cfg_ack(psram_2_ack),
     // ---- BUS interface ----
-    .bus_addr(cpu_mem_addr),
-    .bus_wdata(cpu_mem_wdata),
-    .bus_rdata(psram_2_rdata),
-    .bus_wstrb(cpu_mem_wstrb),
-    .bus_valid(cpu_mem_valid && (cpu_mem_addr[31:28] == 4'h7)),
-    .bus_ack(psram_2_ack),
+    .bus_addr(cpu_psram_addr),
+    .bus_wdata(cpu_psram_wdata),
+    .bus_rdata(cpu_psram_2_rdata),
+    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h7)),
+    .bus_ack(cpu_psram_2_ack),
     // ---- PSRAM pins ----
     .ps_clk(ps2_clk),
     .ps_cen(ps2_cen),
@@ -610,14 +700,14 @@ module top #(
     .cfg_rdata(psram_3_cfg_rdata),
     .cfg_wstrb(|cpu_mem_wstrb),
     .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h88)),
-    .cfg_ack(/* same as bus_ack for now */),
+    .cfg_ack(psram_3_ack),
     // ---- BUS interface ----
-    .bus_addr(cpu_mem_addr),
-    .bus_wdata(cpu_mem_wdata),
-    .bus_rdata(psram_3_rdata),
-    .bus_wstrb(cpu_mem_wstrb),
-    .bus_valid(cpu_mem_valid && (cpu_mem_addr[31:28] == 4'h8)),
-    .bus_ack(psram_3_ack),
+    .bus_addr(cpu_psram_addr),
+    .bus_wdata(cpu_psram_wdata),
+    .bus_rdata(cpu_psram_3_rdata),
+    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h8)),
+    .bus_ack(cpu_psram_3_ack),
     // ---- PSRAM pins ----
     .ps_clk(ps3_clk),
     .ps_cen(ps3_cen),

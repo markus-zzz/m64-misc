@@ -27,6 +27,25 @@ volatile uint32_t *const R_GT_STATUS = (volatile uint32_t *)0x2000001c;
 // chip is configured so the GT re-runs its lock sequence on a valid refclk.
 volatile uint32_t *const R_GT_RESET = (volatile uint32_t *)0x20000024;
 
+// Custom PCPI op: DMA 8 x u32 from src_ram_addr into PSRAM at
+// dst_psram_addr (byte address). src must be 32-byte aligned.
+static inline void psram_write_8_x_u32(uint32_t src_ram_addr, uint32_t dst_psram_addr) {
+  __asm__ __volatile__(
+      // .insn r opcode, funct3, funct7, rd, rs1, rs2
+      ".insn r 0x0b, 1, 0x22, x0, %0, %1"
+      :
+      : "r"(src_ram_addr), "r"(dst_psram_addr)
+      : "memory");
+}
+static inline void psram_read_8_x_u32(uint32_t dst_ram_addr, uint32_t src_psram_addr) {
+  __asm__ __volatile__(
+      // .insn r opcode, funct3, funct7, rd, rs1, rs2
+      ".insn r 0x0b, 2, 0x22, x0, %0, %1"
+      :
+      : "r"(dst_ram_addr), "r"(src_psram_addr)
+      : "memory");
+}
+
 static void uart_putchar(char c) {
   while (*R_UART_TX_BUSY)
     ;
@@ -291,43 +310,43 @@ void psram_dump_mode_regs() {
 }
 
 void psram_test_array(uint32_t base, uint32_t size) {
+  uint32_t __attribute__((aligned(32))) ram_buf[8];
+
   uint32_t fn, fn_1, fn_2;
   volatile uint32_t *p = (volatile uint32_t *)base;
 
   // Write Fibonacci sequence
   fn_1 = 1;
   fn_2 = 1;
-  for (unsigned i = 0; i < size / sizeof(p[0]); i++) {
-    fn = fn_1 + fn_2;
-    p[i] = fn;
-    fn_2 = fn_1;
-    fn_1 = fn;
+  for (unsigned i = 0; i < size / sizeof(p[0]); i += 8) {
+    for (unsigned j = 0; j < 8; j++) {
+      fn = fn_1 + fn_2;
+      ram_buf[j] = fn;
+      fn_2 = fn_1;
+      fn_1 = fn;
+    }
+    psram_write_8_x_u32((uint32_t)ram_buf, (uint32_t)&p[i]);
   }
   // Verify Fibonacci sequence
   uint32_t errors = 0;
   fn_1 = 1;
   fn_2 = 1;
-  for (unsigned i = 0; i < size / sizeof(p[0]); i++) {
-    fn = fn_1 + fn_2;
-    if (p[i] != fn)
-      errors++;
-    fn_2 = fn_1;
-    fn_1 = fn;
+  for (unsigned i = 0; i < size / sizeof(p[0]); i += 8) {
+    psram_read_8_x_u32((uint32_t)ram_buf, (uint32_t)&p[i]);
+    for (unsigned j = 0; j < 8; j++) {
+      fn = fn_1 + fn_2;
+      if (ram_buf[j] != fn) {
+        uart_print("error p[0x%x] == 0x%x ref: 0x%x", i, ram_buf[j], fn);
+        errors++;
+      }
+      fn_2 = fn_1;
+      fn_1 = fn;
+    }
   }
   uart_print("Verified PSRAM at base 0x%8x size 0x%x errors 0x%x", base, size, errors);
 }
 
 int main(void) {
-#if 0
-  // XXX: PSRAM test-snippet for use with simulation
-  volatile uint32_t *addr = (volatile uint32_t *)(0x58000100);
-  (void)*addr;
-  *addr = 0x23;
-  volatile uint32_t *addr_data = (volatile uint32_t *)(0x50001230);
-  *addr_data = 0xbadc0ffe;
-  (void)*addr_data;
-  return 0;
-#endif
 
   // Drive Z on all I2C buses (i.e. let the pull-ups act)
   *R_I2C_SCL = 0xffff;
@@ -379,10 +398,6 @@ int main(void) {
 
   psram_dump_mode_regs();
 
-
-// XXX: Speed up RAM test :)
-#undef MiB
-#define MiB 1024 * 32
   psram_test_array(0x50000000, 32 * MiB);
   psram_test_array(0x60000000, 32 * MiB);
   psram_test_array(0x70000000, 32 * MiB);
@@ -397,7 +412,8 @@ int main(void) {
     int8_t joy_x = (curr_joybus >> 8) & 0xff;
     int8_t joy_y = curr_joybus & 0xff;
 
-    if (curr_joybus == 0xffffffff) continue;
+    if (curr_joybus == 0xffffffff)
+      continue;
 
     uart_print("\rjoybus: 0x%8x x=%2x y=%2x", curr_joybus, joy_x, joy_y);
 
