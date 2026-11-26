@@ -336,7 +336,7 @@ void psram_test_array(uint32_t base, uint32_t size) {
     for (unsigned j = 0; j < 8; j++) {
       fn = fn_1 + fn_2;
       if (ram_buf[j] != fn) {
-        uart_print("error p[0x%x] == 0x%x ref: 0x%x", i, ram_buf[j], fn);
+        // uart_print("error p[0x%x] == 0x%x ref: 0x%x", i, ram_buf[j], fn);
         errors++;
       }
       fn_2 = fn_1;
@@ -347,7 +347,6 @@ void psram_test_array(uint32_t base, uint32_t size) {
 }
 
 int main(void) {
-
   // Drive Z on all I2C buses (i.e. let the pull-ups act)
   *R_I2C_SCL = 0xffff;
   *R_I2C_SDA = 0xffff;

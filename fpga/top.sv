@@ -50,6 +50,38 @@ module top #(
   output wire       hdmi_clk_p,         // TMDS clock lane
   output wire       hdmi_clk_n
 );
+
+  // -------------------
+  // Clocks
+  // -------------------
+  wire sys_clk_mmcm_fb;
+  wire clk_sys_mmcm_locked;
+  wire clk_sys_raw, clk_sys;
+  wire clk_sys_90deg_raw, clk_sys_90deg;
+  MMCME4_BASE #(
+    .CLKIN1_PERIOD(20.000),   // 50 MHz
+    .DIVCLK_DIVIDE(1),
+    .CLKFBOUT_MULT_F(24.000), // VCO = 1200 MHz
+     // sys_clk
+    .CLKOUT1_DIVIDE(12),      // 100 MHz
+    .CLKOUT1_DUTY_CYCLE(0.5),
+    .CLKOUT1_PHASE(0.0),
+    // sys_clk_90deg
+    .CLKOUT2_DIVIDE(12),      // 100 MHz
+    .CLKOUT2_DUTY_CYCLE(0.5),
+    .CLKOUT2_PHASE(90.0)
+  ) psram_mmcm (
+    .CLKOUT1(clk_sys_raw),
+    .CLKOUT2(clk_sys_90deg_raw),
+    .CLKFBOUT(sys_clk_mmcm_fb),
+    .LOCKED(clk_sys_mmcm_locked),
+    .CLKIN1(clk_50mhz),
+    .PWRDWN(1'b0), .RST(1'b0),
+    .CLKFBIN(sys_clk_mmcm_fb)
+  );
+  BUFG bufg_clk_sys (.I(clk_sys_raw), .O(clk_sys));
+  BUFG bufg_clk_sys_90deg (.I(clk_sys_90deg_raw), .O(clk_sys_90deg));
+
   // -------------------
   // MCU SPI interface
   // -------------------
@@ -60,7 +92,7 @@ module top #(
   logic        bus_wen;
 
   spi_slave u_spi_slave (
-		.clk(clk_50mhz),
+    .clk(clk_sys),
     .spi_cs_n(mcu_spi_ncs),
     .spi_clk(mcu_spi_clk),
     .spi_io(mcu_spi_io),
@@ -79,7 +111,7 @@ module top #(
   logic [31:0] osd_ctrl;
   logic osd_active, osd_pixel;
 
-  always_ff @(posedge clk_50mhz) begin
+  always_ff @(posedge clk_sys) begin
     if (bus_wen) begin
       casex (bus_addr)
         32'h1000_0000: sys_reg_ctrl <= bus_wdata;
@@ -105,7 +137,7 @@ module top #(
       .ADDR_WIDTH(10),
       .DATA_WIDTH(32)
   ) u_scratch_ram (
-      .clk (clk),
+      .clk (clk_sys),
       .addr(bus_addr[31:2]),
       .rd_data(scratch_ram_rdata),
       .wr_data(bus_wdata),
@@ -140,6 +172,21 @@ module top #(
   logic       gt_reset = 1'b1;
   wire        txusrclk2;
   logic       clk_pixel;
+
+  // ---------------------------------------------------------------------------
+  // GT TX status, synchronized into the CPU clock domain for readback.
+  // These are level signals from the GT/txusrclk2 domain; a 2-FF synchronizer
+  // is sufficient. Readable at 0x2000_001C:
+  //   bit0 = tx_ready          (tx_reset_done & tx_userclk_active)
+  //   bit1 = tx_reset_done     (GT TX reset FSM done -> implies CPLL locked)
+  //   bit2 = tx_userclk_active (TX user clock network up)
+  // ---------------------------------------------------------------------------
+  logic [2:0] gt_stat_meta = 3'b0;
+  logic [2:0] gt_stat      = 3'b0;
+  always_ff @(posedge clk_sys) begin
+    gt_stat_meta <= {tx_userclk_active, tx_reset_done, tx_ready};
+    gt_stat      <= gt_stat_meta;
+  end
 
   logic [9:0] tmds_symbols [2:0];
 
@@ -242,8 +289,7 @@ module top #(
     .txusrclk2_out(txusrclk2)
   );
 
-  logic clk, rst;
-  assign clk = clk_50mhz;
+  logic rst;
   assign rst = sys_reg_ctrl[0];
   // XXX: Put the entire CPU subsystem in its own module
   logic cpu_mem_valid;
@@ -272,11 +318,11 @@ module top #(
 
   // CPU ROM
   spram #(
-      .ADDR_WIDTH(10),
+      .ADDR_WIDTH(11),
       .DATA_WIDTH(32),
       .INIT_FILE(BIOS_INIT_FILE) // For simulation only (HW loads the BIOS via SPI)
   ) u_rom (
-      .clk (clk),
+      .clk (clk_sys),
       .addr(rst ? bus_addr[31:2] : cpu_mem_addr[31:2]),
       .rd_data(rom_rdata),
       .wr_data({bus_wdata[7:0], bus_wdata[15:8], bus_wdata[23:16], bus_wdata[31:24]}),
@@ -292,7 +338,7 @@ module top #(
           .ADDR_WIDTH(10),
           .DATA_WIDTH(8)
       ) u_ram (
-          .clk (clk),
+          .clk (clk_sys),
           .addr(mstate == M_REQ || mstate == M_WR ? cpu_psram_ram_addr[31:2] : cpu_mem_addr[31:2]),
           .rd_data(ram_rdata[(gi+1)*8-1:gi*8]),
           .wr_data(ram_wdata[(gi+1)*8-1:gi*8]),
@@ -314,7 +360,7 @@ module top #(
       .ENABLE_MUL(1),
       .ENABLE_DIV(1)
   ) u_cpu (
-      .clk(clk),
+      .clk(clk_sys),
       .resetn(~rst),
       // Pico Co-Processor Interface (PCPI)
       .pcpi_valid(cpu_pcpi_valid),
@@ -387,7 +433,7 @@ module top #(
   assign cpu_psram_req = (mstate == M_REQ);
   assign cpu_psram_rdy = 1'b1;
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (rst) begin
       mstate <= M_IDLE; beat <= 0;
     end else begin
@@ -406,21 +452,6 @@ module top #(
 
   assign cpu_pcpi_wait = (mstate != M_IDLE);
   assign cpu_pcpi_ready = (mstate == M_RDY);
-
-  // ---------------------------------------------------------------------------
-  // GT TX status, synchronized into the CPU clock domain for readback.
-  // These are level signals from the GT/txusrclk2 domain; a 2-FF synchronizer
-  // is sufficient. Readable at 0x2000_001C:
-  //   bit0 = tx_ready          (tx_reset_done & tx_userclk_active)
-  //   bit1 = tx_reset_done     (GT TX reset FSM done -> implies CPLL locked)
-  //   bit2 = tx_userclk_active (TX user clock network up)
-  // ---------------------------------------------------------------------------
-  logic [2:0] gt_stat_meta = 3'b0;
-  logic [2:0] gt_stat      = 3'b0;
-  always_ff @(posedge clk) begin
-    gt_stat_meta <= {tx_userclk_active, tx_reset_done, tx_ready};
-    gt_stat      <= gt_stat_meta;
-  end
 
   logic [31:0] joybus_rdata;
 
@@ -448,7 +479,7 @@ module top #(
     endcase
   end
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (rst) cpu_mem_ready <= 0;
     else begin
       casex (cpu_mem_addr)
@@ -466,12 +497,12 @@ module top #(
   end
 
   // Simple UART (tx only) 8N1 at 115200
-  localparam PRESCALE = 50_000_000 / 115200;
+  localparam PRESCALE = 100_000_000 / 115200;
   logic [9:0] uart_tx_shift;
   logic [$clog2(PRESCALE)-1:0] prescale_cntr;
   logic [3:0] shift_cntr;
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (rst) begin
       busy <= 0;
       uart_tx_shift[0] <= 1'b1; // Line idle state
@@ -506,7 +537,7 @@ module top #(
   assign hdmi_ddc_i2c_scl = r_clk_ctr_scl_0[1] ? 1'b0 : 1'bz;
   assign hdmi_ddc_i2c_sca = r_clk_ctr_sda_0[1] ? 1'b0 : 1'bz;
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (rst) begin
       r_clk_ctr_scl_0 <= 0;
       r_clk_ctr_sda_0 <= 0;
@@ -524,13 +555,13 @@ module top #(
   assign hdmi_tx0_oe = 1'b1;
 
   //
-  // Bouncing parrot
+  // Sprite image
   //
 
   logic [10:0] image_pos_x;
   logic [10:0] image_pos_y;
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (rst) begin
     end else if (cpu_mem_valid && cpu_mem_wstrb == 4'b1111) begin
       if (cpu_mem_addr == 32'h2001_0000) begin
@@ -549,7 +580,7 @@ module top #(
   assign rgb_idx_h = image_pos_x - cx;
   assign rgb_data = rgb_array[rgb_array_idx];
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (bus_wen && (bus_addr[31:28] == 4'h4))
       rgb_array[bus_addr[31:2]] <= bus_wdata;
   end
@@ -573,10 +604,14 @@ module top #(
     end
   end
 
+  //
+  // Audio sample
+  //
+
   logic [15:0] audio_array [0:16'hffff];
   logic [15:0] audio_idx;
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (bus_wen && (bus_addr[31:28] == 4'h5))
       audio_array[bus_addr[31:2]] <= bus_wdata;
   end
@@ -596,32 +631,10 @@ module top #(
   //
   // PSRAMs
   //
-  wire psram_mmcm_fb;
-  wire psram_mmcm_locked;
-  wire clk_psram_raw, clk_psram;
-  MMCME4_BASE #(
-    .CLKIN1_PERIOD(20.000),        // 50 MHz
-    .DIVCLK_DIVIDE(1),
-    .CLKFBOUT_MULT_F(24.000),      // VCO = 1200 MHz
-    .CLKOUT0_DIVIDE_F(24.000),     // 50 MHz
-    .CLKOUT0_DUTY_CYCLE(0.5),
-    .CLKOUT0_PHASE(90.0)
-  ) psram_mmcm (
-    .CLKOUT0(clk_psram_raw), .CLKOUT0B(),
-    .CLKOUT1(), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
-    .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
-    .CLKFBOUT(psram_mmcm_fb), .CLKFBOUTB(),
-    .LOCKED(psram_mmcm_locked),
-    .CLKIN1(clk_50mhz),
-    .PWRDWN(1'b0), .RST(1'b0),
-    .CLKFBIN(psram_mmcm_fb)
-  );
-  BUFG bufg_psram (.I(clk_psram_raw), .O(clk_psram));
-
   psram_medium psram_medium_0 (
-    .clk(clk),
-    .rst(rst | ~psram_mmcm_locked),
-    .clk_90deg(clk_psram),
+    .clk(clk_sys),
+    .rst(rst | ~clk_sys_mmcm_locked),
+    .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
     .cfg_addr(cpu_mem_addr[11:8]),
     .cfg_wdata(cpu_mem_wdata[7:0]),
@@ -643,9 +656,9 @@ module top #(
     .ps_dqs(ps0_dqs)
   );
   psram_medium psram_medium_1 (
-    .clk(clk),
-    .rst(rst | ~psram_mmcm_locked),
-    .clk_90deg(clk_psram),
+    .clk(clk_sys),
+    .rst(rst | ~clk_sys_mmcm_locked),
+    .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
     .cfg_addr(cpu_mem_addr[11:8]),
     .cfg_wdata(cpu_mem_wdata[7:0]),
@@ -667,9 +680,9 @@ module top #(
     .ps_dqs(ps1_dqs)
   );
   psram_medium psram_medium_2 (
-    .clk(clk),
-    .rst(rst | ~psram_mmcm_locked),
-    .clk_90deg(clk_psram),
+    .clk(clk_sys),
+    .rst(rst | ~clk_sys_mmcm_locked),
+    .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
     .cfg_addr(cpu_mem_addr[11:8]),
     .cfg_wdata(cpu_mem_wdata[7:0]),
@@ -691,9 +704,9 @@ module top #(
     .ps_dqs(ps2_dqs)
   );
   psram_medium psram_medium_3 (
-    .clk(clk),
-    .rst(rst | ~psram_mmcm_locked),
-    .clk_90deg(clk_psram),
+    .clk(clk_sys),
+    .rst(rst | ~clk_sys_mmcm_locked),
+    .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
     .cfg_addr(cpu_mem_addr[11:8]),
     .cfg_wdata(cpu_mem_wdata[7:0]),
@@ -720,7 +733,7 @@ module top #(
   //
   wire joybus_1;
   joybus_ctrl joybus (
-    .clk(clk),
+    .clk(clk_sys),
     .rst(rst),
     // ---- BUS interface ----
     .bus_addr(cpu_mem_addr),
@@ -787,7 +800,7 @@ module top #(
     .rd_clk(clk_pixel),
     .rd_addr(screen_pos[14:6]),
     .rd_data(screen_dword),
-    .wr_clk(clk),
+    .wr_clk(clk_sys),
     .wr_addr(bus_addr[31:2]),
     .wr_data(bus_wdata),
     .wr_en(bus_wen && (bus_addr[31:16] == 16'h1002))
@@ -803,7 +816,7 @@ module top #(
     .rd_clk(clk_pixel),
     .rd_addr({screen_char[6:0], row[3:1]}),
     .rd_data(char_dword),
-    .wr_clk(clk),
+    .wr_clk(clk_sys),
     .wr_addr(bus_addr[31:2]),
     .wr_data(bus_wdata),
     .wr_en(bus_wen && (bus_addr[31:16] == 16'h1003))

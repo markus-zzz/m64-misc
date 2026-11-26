@@ -16,11 +16,11 @@ module joybus_ctrl (
   inout wire joybus_io
 );
 
-  localparam PRESCALE = 50;
+  localparam PRESCALE = 100;
 
-  logic [7:0] frame_cntr;
-  logic [7:0] frame_len;
-  logic [7:0] frame_01_pos;
+  logic [8:0] frame_cntr;
+  logic [8:0] frame_len;
+  logic [8:0] frame_01_pos;
 
   logic [2:0] bit_cntr;
 

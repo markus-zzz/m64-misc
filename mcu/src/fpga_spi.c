@@ -31,7 +31,7 @@ static const struct pinctrl_dev_config *ospi_pcfg = PINCTRL_DT_DEV_CONFIG_GET(OS
 
 static OSPI_HandleTypeDef hospi;
 
-#define OSPI_CLOCK_PRESCALER 50U
+#define OSPI_CLOCK_PRESCALER 25U
 
 K_MUTEX_DEFINE(fpga_bus_lock);
 

@@ -5,7 +5,7 @@ all: bios.vh
 main.o: main.c
 
 %.o: %.c
-	clang --target=riscv32 -march=rv32imc -std=c99 -O3 -Os -fno-inline -mno-relax -Wall -Werror -c $< -o $@
+	clang --target=riscv32 -march=rv32imc -std=c99 -O3 -fno-inline -mno-relax -Wall -Werror -c $< -o $@
 
 %.o: %.S
 	clang --target=riscv32 -march=rv32imc -mno-relax -Wall -Werror -c $< -o $@
