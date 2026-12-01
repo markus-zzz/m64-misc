@@ -27,7 +27,10 @@ read_verilog -sv spi_slow.sv
 read_verilog -sv psram_slow.sv
 read_verilog -sv psram_medium.sv
 read_verilog -sv n64_ctrl.sv
+read_verilog -sv cpuss.sv
+read_verilog -sv osd.sv
 read_verilog -sv top.sv
+read_verilog -sv core.sv
 read_verilog -sv utils.sv
 read_verilog     picorv32.v
 

@@ -109,7 +109,6 @@ module top #(
   // with no guaranteed reset pulse, so PicoRV32 never loads its PC.
   logic [31:0] sys_reg_ctrl = 32'h0000_0001;
   logic [31:0] osd_ctrl;
-  logic osd_active, osd_pixel;
 
   always_ff @(posedge clk_sys) begin
     if (bus_wen) begin
@@ -248,6 +247,8 @@ module top #(
   logic [2:0] tmds_unused;
   logic       tmds_clock_unused;
 
+  logic hsync, vsync;
+
   hdmi #(
     .VIDEO_ID_CODE(16),          // 1080p60
     .VIDEO_REFRESH_RATE(60.0),
@@ -269,7 +270,9 @@ module top #(
     .frame_width(frame_width),
     .frame_height(frame_height),
     .screen_width(screen_width),
-    .screen_height(screen_height)
+    .screen_height(screen_height),
+    .hsync(hsync),
+    .vsync(vsync)
   );
 
   hdmi_gth_tx_top gth_tx (
@@ -291,17 +294,6 @@ module top #(
 
   logic rst;
   assign rst = sys_reg_ctrl[0];
-  // XXX: Put the entire CPU subsystem in its own module
-  logic cpu_mem_valid;
-  logic cpu_mem_instr;
-  logic cpu_mem_ready;
-  logic [31:0] cpu_mem_addr;
-  logic [31:0] cpu_mem_wdata;
-  logic [3:0]  cpu_mem_wstrb;
-  logic [31:0] cpu_mem_rdata;
-  logic [31:0] ram_rdata;
-  logic [31:0] ram_wdata;
-  logic [31:0] rom_rdata;
 
   logic [31:0] psram_0_rdata;
   logic [31:0] psram_1_rdata;
@@ -316,89 +308,20 @@ module top #(
   logic psram_2_ack;
   logic psram_3_ack;
 
-  // CPU ROM
-  spram #(
-      .ADDR_WIDTH(11),
-      .DATA_WIDTH(32),
-      .INIT_FILE(BIOS_INIT_FILE) // For simulation only (HW loads the BIOS via SPI)
-  ) u_rom (
-      .clk (clk_sys),
-      .addr(rst ? bus_addr[31:2] : cpu_mem_addr[31:2]),
-      .rd_data(rom_rdata),
-      .wr_data({bus_wdata[7:0], bus_wdata[15:8], bus_wdata[23:16], bus_wdata[31:24]}),
-      .wr_en(bus_wen && (bus_addr[31:16] == 16'h1001))
-  );
-
-  // CPU RAM
-  assign ram_wdata = cpu_pcpi_insn_rd_psram ? cpu_psram_rdata : cpu_mem_wdata;
-  genvar gi;
-  generate
-    for (gi = 0; gi < 4; gi = gi + 1) begin : ram
-      spram #(
-          .ADDR_WIDTH(10),
-          .DATA_WIDTH(8)
-      ) u_ram (
-          .clk (clk_sys),
-          .addr(mstate == M_REQ || mstate == M_WR ? cpu_psram_ram_addr[31:2] : cpu_mem_addr[31:2]),
-          .rd_data(ram_rdata[(gi+1)*8-1:gi*8]),
-          .wr_data(ram_wdata[(gi+1)*8-1:gi*8]),
-          .wr_en  (cpu_pcpi_insn_rd_psram ? cpu_psram_ack : cpu_mem_wstrb[gi] && (cpu_mem_valid && cpu_mem_addr[31:28] == 4'h1))
-      );
-    end
-  endgenerate
-
-  // CPU
-  logic        cpu_pcpi_valid;
-  logic [31:0] cpu_pcpi_insn;
-  logic [31:0] cpu_pcpi_rs1;
-  logic [31:0] cpu_pcpi_rs2;
-  logic        cpu_pcpi_wait;
-  logic        cpu_pcpi_ready;
-  picorv32 #(
-      .COMPRESSED_ISA(1),
-      .ENABLE_PCPI(1),
-      .ENABLE_MUL(1),
-      .ENABLE_DIV(1)
-  ) u_cpu (
-      .clk(clk_sys),
-      .resetn(~rst),
-      // Pico Co-Processor Interface (PCPI)
-      .pcpi_valid(cpu_pcpi_valid),
-      .pcpi_insn (cpu_pcpi_insn),
-      .pcpi_rs1  (cpu_pcpi_rs1),
-      .pcpi_rs2  (cpu_pcpi_rs2),
-      .pcpi_wr   (1'b0),
-      .pcpi_rd   (32'h0),
-      .pcpi_wait (cpu_pcpi_wait),
-      .pcpi_ready(cpu_pcpi_ready),
-      // PicoRV32 Native Memory Interface
-      .mem_valid(cpu_mem_valid),
-      .mem_instr(cpu_mem_instr),
-      .mem_ready(cpu_mem_ready),
-      .mem_addr (cpu_mem_addr),
-      .mem_wdata(cpu_mem_wdata),
-      .mem_wstrb(cpu_mem_wstrb),
-      .mem_rdata(cpu_mem_rdata)
-  );
-
-  logic cpu_pcpi_insn_rd_psram, cpu_pcpi_insn_wr_psram;
-  assign cpu_pcpi_insn_rd_psram = cpu_pcpi_valid && (cpu_pcpi_insn == 32'h44b5200b);
-  assign cpu_pcpi_insn_wr_psram = cpu_pcpi_valid && (cpu_pcpi_insn == 32'h44b5100b);
-
   logic [31:0] cpu_psram_addr;
-  logic [31:0] cpu_psram_ram_addr;
   logic [31:0] cpu_psram_wdata;
   logic [31:0] cpu_psram_rdata;
-  logic [31:0] cpu_psram_0_rdata;
-  logic [31:0] cpu_psram_1_rdata;
-  logic [31:0] cpu_psram_2_rdata;
-  logic [31:0] cpu_psram_3_rdata;
   logic        cpu_psram_req;
+  logic        cpu_psram_wen;
   logic        cpu_psram_rdy;
   logic        cpu_psram_ack;
+  logic [31:0] cpu_psram_0_rdata;
   logic        cpu_psram_0_ack;
+  logic [31:0] cpu_psram_1_rdata;
   logic        cpu_psram_1_ack;
+  logic [31:0] cpu_psram_2_rdata;
   logic        cpu_psram_2_ack;
+  logic [31:0] cpu_psram_3_rdata;
   logic        cpu_psram_3_ack;
 
   always_comb begin
@@ -422,211 +345,46 @@ module top #(
     endcase
   end
 
-  // ---- burst write engine (mirrors geom_front / rast_top) ----
-  typedef enum logic [1:0] { M_IDLE, M_REQ, M_WR, M_RDY } mst_t;
-  mst_t              mstate;
-  logic [2:0]   beat;
-
-  assign cpu_psram_addr  = cpu_pcpi_rs2;
-  assign cpu_psram_wdata = ram_rdata;
-  assign cpu_psram_ram_addr = {cpu_pcpi_rs1[31:5], beat[2:0], 2'b00};
-  assign cpu_psram_req = (mstate == M_REQ);
-  assign cpu_psram_rdy = 1'b1;
-
-  always_ff @(posedge clk_sys) begin
-    if (rst) begin
-      mstate <= M_IDLE; beat <= 0;
-    end else begin
-      case (mstate)
-        M_IDLE: if (cpu_pcpi_insn_rd_psram | cpu_pcpi_insn_wr_psram) begin beat <= 0; mstate <= M_REQ; end
-        M_REQ:  if (cpu_psram_rdy) begin beat <= 0; mstate <= M_WR; end
-        M_WR:   if (cpu_psram_ack) begin // XXX: cpu_psram_pmp for pump?
-                  beat <= beat + 1'b1;
-                  if (beat == 7) begin mstate <= M_RDY; end
-                end
-        M_RDY: mstate <= M_IDLE;
-        default: mstate <= M_IDLE;
-      endcase
-    end
-  end
-
-  assign cpu_pcpi_wait = (mstate != M_IDLE);
-  assign cpu_pcpi_ready = (mstate == M_RDY);
-
   logic [31:0] joybus_rdata;
 
-  logic busy;
+  logic        cpu_ext_valid;
+  logic        cpu_ext_ready;
+  logic [31:0] cpu_ext_addr;
+  logic  [3:0] cpu_ext_wstrb;
+  logic [31:0] cpu_ext_wdata;
+  logic [31:0] cpu_ext_rdata;
+
   always_comb begin
-    casex (cpu_mem_addr)
-      32'h0xxx_xxxx: cpu_mem_rdata = rom_rdata;
-      32'h1xxx_xxxx: cpu_mem_rdata = ram_rdata;
-      // Peripheral registers: fully decode the low byte (no 'x' in the offset)
-      // so that e.g. 0x14/0x18/0x1c are not shadowed by 0x_4/0x_8/0x_c.
-      32'h2xxx_xx04: cpu_mem_rdata = {31'h0, busy};
-      32'h2xxx_xx08: cpu_mem_rdata = {30'h0, hdmi_ddc_i2c_scl, clk_ctr_scl};
-      32'h2xxx_xx0c: cpu_mem_rdata = {30'h0, hdmi_ddc_i2c_sca, clk_ctr_sda};
-      32'h2xxx_xx1c: cpu_mem_rdata = {29'h0, gt_stat}; // GT TX status bits
-      32'h58xx_xxxx: cpu_mem_rdata = psram_0_cfg_rdata;
-      32'h5xxx_xxxx: cpu_mem_rdata = psram_0_rdata;
-      32'h68xx_xxxx: cpu_mem_rdata = psram_1_cfg_rdata;
-      32'h6xxx_xxxx: cpu_mem_rdata = psram_1_rdata;
-      32'h78xx_xxxx: cpu_mem_rdata = psram_2_cfg_rdata;
-      32'h7xxx_xxxx: cpu_mem_rdata = psram_2_rdata;
-      32'h88xx_xxxx: cpu_mem_rdata = psram_3_cfg_rdata;
-      32'h8xxx_xxxx: cpu_mem_rdata = psram_3_rdata;
-      32'h9xxx_xxxx: cpu_mem_rdata = joybus_rdata;
-      default: cpu_mem_rdata = 0;
+    casex (cpu_ext_addr)
+      32'h58xx_xxxx: cpu_ext_rdata = psram_0_cfg_rdata;
+      32'h5xxx_xxxx: cpu_ext_rdata = psram_0_rdata;
+      32'h68xx_xxxx: cpu_ext_rdata = psram_1_cfg_rdata;
+      32'h6xxx_xxxx: cpu_ext_rdata = psram_1_rdata;
+      32'h78xx_xxxx: cpu_ext_rdata = psram_2_cfg_rdata;
+      32'h7xxx_xxxx: cpu_ext_rdata = psram_2_rdata;
+      32'h88xx_xxxx: cpu_ext_rdata = psram_3_cfg_rdata;
+      32'h8xxx_xxxx: cpu_ext_rdata = psram_3_rdata;
+      32'h9xxx_xxxx: cpu_ext_rdata = joybus_rdata;
+      default: cpu_ext_rdata = 0;
     endcase
   end
 
   always_ff @(posedge clk_sys) begin
-    if (rst) cpu_mem_ready <= 0;
+    if (rst) cpu_ext_ready <= 0;
     else begin
-      casex (cpu_mem_addr)
-        32'h0xxx_xxxx: cpu_mem_ready <= ~cpu_mem_ready & cpu_mem_valid;
-        32'h1xxx_xxxx: cpu_mem_ready <= ~cpu_mem_ready & cpu_mem_valid;
-        32'h2xxx_xxxx: cpu_mem_ready <= ~cpu_mem_ready & cpu_mem_valid;
-        32'h5xxx_xxxx: cpu_mem_ready <= psram_0_ack & cpu_mem_valid;
-        32'h6xxx_xxxx: cpu_mem_ready <= psram_1_ack & cpu_mem_valid;
-        32'h7xxx_xxxx: cpu_mem_ready <= psram_2_ack & cpu_mem_valid;
-        32'h8xxx_xxxx: cpu_mem_ready <= psram_3_ack & cpu_mem_valid;
-        32'h9xxx_xxxx: cpu_mem_ready <= ~cpu_mem_ready & cpu_mem_valid;
-        default:       cpu_mem_ready <= 0;
-      endcase
-    end
-  end
-
-  // Simple UART (tx only) 8N1 at 115200
-  localparam PRESCALE = 100_000_000 / 115200;
-  logic [9:0] uart_tx_shift;
-  logic [$clog2(PRESCALE)-1:0] prescale_cntr;
-  logic [3:0] shift_cntr;
-
-  always_ff @(posedge clk_sys) begin
-    if (rst) begin
-      busy <= 0;
-      uart_tx_shift[0] <= 1'b1; // Line idle state
-    end else if (cpu_mem_valid && cpu_mem_addr == 32'h2000_0000 && cpu_mem_wstrb == 4'b1111) begin
-      prescale_cntr <= 0;
-      shift_cntr <= 0;
-      uart_tx_shift <= {1'b1, cpu_mem_wdata[7:0], 1'b0}; // Stop, data, Start
-      busy <= 1;
-    end else begin
-      prescale_cntr <= prescale_cntr + 1;
-      if (prescale_cntr == PRESCALE - 1) begin
-        prescale_cntr <= 0;
-        shift_cntr <= shift_cntr + 1;
-        uart_tx_shift <= {1'b1, uart_tx_shift[9:1]};
-        if (shift_cntr == 9) begin
-          busy <= 0;
-        end
-      end
-    end
-  end
-
-  // The two I2C registers cover SCL and SDA for up to 16 isolated I2C buses.
-  // The lower 16-bit of each register is push-buttons for driving 'Z' while the
-  // upper 16-bits are push-buttons for driving '0'. Pushing one button pops the
-  // other.
-  logic [15:0] r_clk_ctr_scl_0;
-  logic [15:0] r_clk_ctr_sda_0;
-
-  assign clk_ctr_scl = r_clk_ctr_scl_0[0] ? 1'b0 : 1'bz;
-  assign clk_ctr_sda = r_clk_ctr_sda_0[0] ? 1'b0 : 1'bz;
-
-  assign hdmi_ddc_i2c_scl = r_clk_ctr_scl_0[1] ? 1'b0 : 1'bz;
-  assign hdmi_ddc_i2c_sca = r_clk_ctr_sda_0[1] ? 1'b0 : 1'bz;
-
-  always_ff @(posedge clk_sys) begin
-    if (rst) begin
-      r_clk_ctr_scl_0 <= 0;
-      r_clk_ctr_sda_0 <= 0;
-      gt_reset <= 1'b1; // hold GT in reset until firmware configures the clock
-    end else if (cpu_mem_valid && cpu_mem_wstrb == 4'b1111) begin
-      casex (cpu_mem_addr)
-        32'h2000_0008:r_clk_ctr_scl_0 <= (r_clk_ctr_scl_0 & ~cpu_mem_wdata[15:0]) | cpu_mem_wdata[31:16];
-        32'h2000_000c:r_clk_ctr_sda_0 <= (r_clk_ctr_sda_0 & ~cpu_mem_wdata[15:0]) | cpu_mem_wdata[31:16];
-        32'h2000_0024: gt_reset <= cpu_mem_wdata[0];
+      casex (cpu_ext_addr)
+        32'h5xxx_xxxx: cpu_ext_ready <= psram_0_ack & cpu_ext_valid;
+        32'h6xxx_xxxx: cpu_ext_ready <= psram_1_ack & cpu_ext_valid;
+        32'h7xxx_xxxx: cpu_ext_ready <= psram_2_ack & cpu_ext_valid;
+        32'h8xxx_xxxx: cpu_ext_ready <= psram_3_ack & cpu_ext_valid;
+        32'h9xxx_xxxx: cpu_ext_ready <= ~cpu_ext_ready & cpu_ext_valid;
+        default:       cpu_ext_ready <= 0;
       endcase
     end
   end
 
   assign hdmi_out_en = 1'b1;
   assign hdmi_tx0_oe = 1'b1;
-
-  //
-  // Sprite image
-  //
-
-  logic [10:0] image_pos_x;
-  logic [10:0] image_pos_y;
-
-  always_ff @(posedge clk_sys) begin
-    if (rst) begin
-    end else if (cpu_mem_valid && cpu_mem_wstrb == 4'b1111) begin
-      if (cpu_mem_addr == 32'h2001_0000) begin
-        image_pos_x <= cpu_mem_wdata[15:0];
-        image_pos_y <= cpu_mem_wdata[31:16];
-      end
-    end
-  end
-
-  logic [23:0] rgb_array [0:128*128-1];
-  logic [13:0] rgb_array_idx;
-  logic [6:0] rgb_idx_h;
-  logic [6:0] rgb_idx_v;
-  logic [23:0] rgb_data;
-  assign rgb_idx_v = image_pos_y - cy;
-  assign rgb_idx_h = image_pos_x - cx;
-  assign rgb_data = rgb_array[rgb_array_idx];
-
-  always_ff @(posedge clk_sys) begin
-    if (bus_wen && (bus_addr[31:28] == 4'h4))
-      rgb_array[bus_addr[31:2]] <= bus_wdata;
-  end
-
-  always_ff @(posedge clk_pixel) begin
-    rgb_array_idx <= {rgb_idx_v, rgb_idx_h};
-    rgb <= 24'h0;
-    if ((cy > image_pos_y) && (cy <= image_pos_y + 128) && (cx > image_pos_x) && (cx <= image_pos_x + 128)) begin
-      rgb <= rgb_data; // Draw image
-    end
-    else begin
-      rgb <= (cx[6:0] == 0) || (cy[6:0] == 0) ? 24'hffffff : 24'h0;
-    end
-  end
-
-  always_ff @(posedge clk_pixel) begin
-    rgb_out <= rgb;
-    if (osd_active) begin
-      rgb_out <= {2'h0, rgb[23:18], 2'h0, rgb[15:10], 2'h0, rgb[7:2]};
-      if (osd_pixel) rgb_out <= 24'hffffff;
-    end
-  end
-
-  //
-  // Audio sample
-  //
-
-  logic [15:0] audio_array [0:16'hffff];
-  logic [15:0] audio_idx;
-
-  always_ff @(posedge clk_sys) begin
-    if (bus_wen && (bus_addr[31:28] == 4'h5))
-      audio_array[bus_addr[31:2]] <= bus_wdata;
-  end
-
-  logic [31:0] joybus_rdata_audio[3];
-  always_ff @(posedge clk_audio) begin
-    joybus_rdata_audio[0] <= joybus_rdata;
-    joybus_rdata_audio[1] <= joybus_rdata_audio[0];
-    joybus_rdata_audio[2] <= joybus_rdata_audio[1];
-
-    audio_sample_word <= {audio_array[audio_idx], audio_array[audio_idx]};
-
-    if ((joybus_rdata_audio[1] & ~joybus_rdata_audio[2]) & (1 << 29)) audio_idx <= 0;
-    else if (audio_idx != 16'hffff) audio_idx <= audio_idx + 1;
-  end
 
   //
   // PSRAMs
@@ -636,17 +394,17 @@ module top #(
     .rst(rst | ~clk_sys_mmcm_locked),
     .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
-    .cfg_addr(cpu_mem_addr[11:8]),
-    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_addr(cpu_ext_addr[11:8]),
+    .cfg_wdata(cpu_ext_wdata[7:0]),
     .cfg_rdata(psram_0_cfg_rdata),
-    .cfg_wstrb(|cpu_mem_wstrb),
-    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h58)),
+    .cfg_wstrb(|cpu_ext_wstrb),
+    .cfg_valid(cpu_ext_valid && (cpu_ext_addr[31:24] == 8'h58)),
     .cfg_ack(psram_0_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_0_rdata),
-    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_wstrb({4{cpu_psram_wen}}),
     .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h5)),
     .bus_ack(cpu_psram_0_ack),
     // ---- PSRAM pins ----
@@ -660,17 +418,17 @@ module top #(
     .rst(rst | ~clk_sys_mmcm_locked),
     .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
-    .cfg_addr(cpu_mem_addr[11:8]),
-    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_addr(cpu_ext_addr[11:8]),
+    .cfg_wdata(cpu_ext_wdata[7:0]),
     .cfg_rdata(psram_1_cfg_rdata),
-    .cfg_wstrb(|cpu_mem_wstrb),
-    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h68)),
+    .cfg_wstrb(|cpu_ext_wstrb),
+    .cfg_valid(cpu_ext_valid && (cpu_ext_addr[31:24] == 8'h68)),
     .cfg_ack(psram_1_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_1_rdata),
-    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_wstrb({4{cpu_psram_wen}}),
     .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h6)),
     .bus_ack(cpu_psram_1_ack),
     // ---- PSRAM pins ----
@@ -684,17 +442,17 @@ module top #(
     .rst(rst | ~clk_sys_mmcm_locked),
     .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
-    .cfg_addr(cpu_mem_addr[11:8]),
-    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_addr(cpu_ext_addr[11:8]),
+    .cfg_wdata(cpu_ext_wdata[7:0]),
     .cfg_rdata(psram_2_cfg_rdata),
-    .cfg_wstrb(|cpu_mem_wstrb),
-    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h78)),
+    .cfg_wstrb(|cpu_ext_wstrb),
+    .cfg_valid(cpu_ext_valid && (cpu_ext_addr[31:24] == 8'h78)),
     .cfg_ack(psram_2_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_2_rdata),
-    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_wstrb({4{cpu_psram_wen}}),
     .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h7)),
     .bus_ack(cpu_psram_2_ack),
     // ---- PSRAM pins ----
@@ -708,17 +466,17 @@ module top #(
     .rst(rst | ~clk_sys_mmcm_locked),
     .clk_90deg(clk_sys_90deg),
     // ---- CFG interface ----
-    .cfg_addr(cpu_mem_addr[11:8]),
-    .cfg_wdata(cpu_mem_wdata[7:0]),
+    .cfg_addr(cpu_ext_addr[11:8]),
+    .cfg_wdata(cpu_ext_wdata[7:0]),
     .cfg_rdata(psram_3_cfg_rdata),
-    .cfg_wstrb(|cpu_mem_wstrb),
-    .cfg_valid(cpu_mem_valid && (cpu_mem_addr[31:24] == 8'h88)),
+    .cfg_wstrb(|cpu_ext_wstrb),
+    .cfg_valid(cpu_ext_valid && (cpu_ext_addr[31:24] == 8'h88)),
     .cfg_ack(psram_3_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_3_rdata),
-    .bus_wstrb({4{cpu_pcpi_insn_wr_psram}}),
+    .bus_wstrb({4{cpu_psram_wen}}),
     .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h8)),
     .bus_ack(cpu_psram_3_ack),
     // ---- PSRAM pins ----
@@ -736,98 +494,99 @@ module top #(
     .clk(clk_sys),
     .rst(rst),
     // ---- BUS interface ----
-    .bus_addr(cpu_mem_addr),
+    .bus_addr(cpu_ext_addr),
     .bus_rdata(joybus_rdata),
-    .bus_wdata(cpu_mem_wdata),
-    .bus_wstrb((cpu_mem_valid && cpu_mem_addr[31:28] == 4'h9) ? cpu_mem_wstrb : 4'b0000),
+    .bus_wdata(cpu_ext_wdata),
+    .bus_wstrb((cpu_ext_valid && cpu_ext_addr[31:28] == 4'h9) ? cpu_ext_wstrb : 4'b0000),
     // ---- N64 controller pins ----
     .joybus_io(joybus_1)
   );
 
-  assign n64_ctrl_data = {2'bzz, joybus_1, uart_tx_shift[0] ? 1'bz : 1'b0};
-
   //
   // On Screen Display (OSD) Overlay 64x32
   //
-  localparam integer RES_X = 1920;
-  localparam integer RES_Y = 1080;
-  localparam integer OSD_W = 64*16;
-  localparam integer OSD_H = 32*16;
-
-  localparam integer BAR_WEST  = RES_X/2-OSD_W/2;
-  localparam integer BAR_EAST  = RES_X/2+OSD_W/2;
-  localparam integer BAR_NORTH = RES_Y/2-OSD_H/2;
-  localparam integer BAR_SOUTH = RES_Y/2+OSD_H/2;
-
-  logic [14:0] screen_pos, screen_pos_plus_one, screen_pos_prev;
-  logic screen_pos_inc;
-  logic [3:0] row;
-  logic osd_v_active, osd_h_active;
-  assign osd_active = osd_ctrl[0] & osd_v_active & osd_h_active;
-  assign screen_pos_plus_one = screen_pos + 1;
-  always @(posedge clk_pixel) begin
-    if (osd_active) screen_pos <= screen_pos_plus_one;
-
-    if (cx == BAR_WEST) begin
-      osd_h_active <= 1;
-    end else if (cx == BAR_EAST) begin
-      if (row == 15)  screen_pos_prev <= screen_pos_plus_one;
-      else screen_pos <= screen_pos_prev;
-      osd_h_active <= 0;
-      row <= row + 1;
-    end
-
-    if (cy == BAR_NORTH) begin
-      row <= 0;
-      osd_v_active <= 1;
-      screen_pos <= 0;
-      screen_pos_prev <= 0;
-    end else if (cy == BAR_SOUTH) begin
-      osd_v_active <= 0;
-    end
-  end
-
-  // Screen RAM 64x32x8 (2KB)
-  logic [31:0] screen_dword;
-  logic [7:0] screen_char;
-  logic [1:0] screen_char_idx;
-  always_ff @(posedge clk_pixel) screen_char_idx <= screen_pos[5:4];
-  assign screen_char = screen_dword[(3-screen_char_idx)*8+:8];
-  dpram #(
-    .ADDR_WIDTH(9),
-    .DATA_WIDTH(32)
-  ) u_osd_screen_ram (
-    .rd_clk(clk_pixel),
-    .rd_addr(screen_pos[14:6]),
-    .rd_data(screen_dword),
-    .wr_clk(clk_sys),
-    .wr_addr(bus_addr[31:2]),
-    .wr_data(bus_wdata),
-    .wr_en(bus_wen && (bus_addr[31:16] == 16'h1002))
-  );
-  // Character Set RAM 128x16x16 (4KB)
-  logic [31:0] char_dword;
-  logic [15:0] char;
-  assign char = char_dword[row[0]*16+:16];
-  dpram #(
-    .ADDR_WIDTH(10),
-    .DATA_WIDTH(32)
-  ) u_osd_charset_ram (
-    .rd_clk(clk_pixel),
-    .rd_addr({screen_char[6:0], row[3:1]}),
-    .rd_data(char_dword),
-    .wr_clk(clk_sys),
-    .wr_addr(bus_addr[31:2]),
-    .wr_data(bus_wdata),
-    .wr_en(bus_wen && (bus_addr[31:16] == 16'h1003))
+  on_screen_display u_osd(
+    .clk_sys(clk_sys),
+    .clk_pixel(clk_pixel),
+    // Pixel domain
+    .cx(cx),
+    .cy(cy),
+    .rgb_in(rgb),
+    .rgb_out(rgb_out),
+    // System domain bus interface
+    .bus_addr(bus_addr),
+    .bus_wdata(bus_wdata),
+    .bus_wen(bus_wen),
+    // System domain OSD controll register still set outside
+    .osd_ctrl(osd_ctrl)
   );
 
-  logic [15:0] char_shift;
-  always_ff @(posedge clk_pixel) begin
-    if (screen_pos[3:0] == 4'h5) char_shift <= screen_char[7] ? ~char : char;
-    else char_shift <= {char_shift[14:0], 1'b0};
-  end
+  //
+  // CPU SubSystem
+  //
+  logic uart_tx;
+  cpu_subsystem #(
+    .BIOS_INIT_FILE(BIOS_INIT_FILE)
+  ) u_cpu_ss(
+    .clk_sys(clk_sys),
+    .rst(rst),
+    // System domain bus interface
+    .bus_addr(bus_addr),
+    .bus_wdata(bus_wdata),
+    .bus_wen(bus_wen),
+    // CPU external interface
+    .cpu_ext_valid(cpu_ext_valid),
+    .cpu_ext_ready(cpu_ext_ready),
+    .cpu_ext_addr(cpu_ext_addr),
+    .cpu_ext_wstrb(cpu_ext_wstrb),
+    .cpu_ext_wdata(cpu_ext_wdata),
+    .cpu_ext_rdata(cpu_ext_rdata),
+    // Burst interface
+    .burst_addr(cpu_psram_addr),
+    .burst_wdata(cpu_psram_wdata),
+    .burst_rdata(cpu_psram_rdata),
+    .burst_req(cpu_psram_req),
+    .burst_wen(cpu_psram_wen),
+    .burst_ack(cpu_psram_ack),
+    // Misc
+    .gt_reset(gt_reset),
+    .gt_stat(gt_stat),
+    .uart_tx(uart_tx),
+    // CLOCK IC I2C
+    .clk_ctr_scl(clk_ctr_scl),
+    .clk_ctr_sda(clk_ctr_sda),
+    // HDMI sink I2C
+    .hdmi_ddc_i2c_scl(hdmi_ddc_i2c_scl),
+    .hdmi_ddc_i2c_sca(hdmi_ddc_i2c_sca)
+  );
 
-  always_ff @(posedge clk_pixel) osd_pixel <= osd_active & char_shift[15];
+  core_top u_core_top(
+    .clk_sys(clk_sys),
+    .clk_pixel(clk_pixel),
+    .clk_audio(clk_audio),
+    .rst(rst), // clk_sys domain
+    // System domain bus interface
+    .bus_addr(bus_addr),
+    .bus_wdata(bus_wdata),
+    .bus_wen(bus_wen),
+    .bus_rdata(bus_rdata),
+    .bus_ren(bus_ren),
+    // System domain Joybus ctrlrs
+    .joybus_ctrlr_0(joybus_rdata),
+    .joybus_ctrlr_1(joybus_rdata),
+    .joybus_ctrlr_2(joybus_rdata),
+    .joybus_ctrlr_3(joybus_rdata),
+    // Video pixel domain interface
+    .cx(cx),
+    .cy(cy),
+    .vsync(vsync),
+    .hsync(hsync),
+    .rgb(rgb),
+    // Audio domain
+    .audio_left(audio_sample_word[0]),
+    .audio_right(audio_sample_word[1])
+);
+
+  assign n64_ctrl_data = {2'bzz, joybus_1, uart_tx ? 1'bz : 1'b0};
 
 endmodule
