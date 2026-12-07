@@ -78,7 +78,7 @@ module cpu_subsystem #(
         .DATA_WIDTH(8)
       ) u_ram (
         .clk (clk_sys),
-        .addr(mstate == M_REQ || mstate == M_WR ? burst_ram_addr[31:2] : cpu_mem_addr[31:2]),
+        .addr(mstate == M_BURST ? burst_ram_addr[31:2] : cpu_mem_addr[31:2]),
         .rd_data(ram_rdata[(gi+1)*8-1:gi*8]),
         .wr_data(ram_wdata[(gi+1)*8-1:gi*8]),
         .wr_en  (cpu_pcpi_insn_rd_burst ? burst_ack : cpu_mem_wstrb[gi] && (cpu_mem_valid && cpu_mem_addr[31:28] == 4'h1))
@@ -209,30 +209,40 @@ module cpu_subsystem #(
   assign cpu_pcpi_insn_wr_burst = cpu_pcpi_valid && (cpu_pcpi_insn == 32'h44b5100b);
 
   // burst write engine
-  typedef enum logic [1:0] { M_IDLE, M_REQ, M_WR, M_RDY } mst_t;
+  typedef enum logic [1:0] { M_IDLE, M_BURST, M_RDY } mst_t;
   mst_t mstate;
   logic [2:0]   beat;
 
   assign burst_addr  = cpu_pcpi_rs2;
   assign burst_wdata = ram_rdata;
   assign burst_ram_addr = {cpu_pcpi_rs1[31:5], beat[2:0], 2'b00};
-  assign burst_req = (mstate == M_REQ);
+  assign burst_req = (mstate == M_BURST);
   assign burst_wen = cpu_pcpi_insn_wr_burst;
   assign burst_rdy = 1'b1;
 
   always_ff @(posedge clk_sys) begin
     if (rst) begin
-      mstate <= M_IDLE; beat <= 0;
+      beat <= 0;
+      mstate <= M_IDLE;
     end else begin
       case (mstate)
-        M_IDLE: if (cpu_pcpi_insn_rd_burst | cpu_pcpi_insn_wr_burst) begin beat <= 0; mstate <= M_REQ; end
-        M_REQ:  if (burst_rdy) begin beat <= 0; mstate <= M_WR; end
-        M_WR:   if (burst_ack) begin // XXX: burst_pmp for pump?
-                  beat <= beat + 1'b1;
-                  if (beat == 7) begin mstate <= M_RDY; end
-                end
-        M_RDY: mstate <= M_IDLE;
-        default: mstate <= M_IDLE;
+        M_IDLE: begin
+          if (cpu_pcpi_insn_rd_burst | cpu_pcpi_insn_wr_burst) begin
+            beat <= 0;
+            mstate <= M_BURST;
+          end
+        end
+        M_BURST: begin
+          if (burst_ack) begin // XXX: burst_pmp for pump?
+            beat <= beat + 1'b1;
+            if (beat == 7) begin
+              mstate <= M_RDY;
+            end
+          end
+        end
+        M_RDY: begin
+          mstate <= M_IDLE;
+        end
       endcase
     end
   end

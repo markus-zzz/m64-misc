@@ -375,6 +375,14 @@ int main(void) {
   long_delay();
   ext_clock_wait_lock();
 
+  // Enable x16 mode for all four PSRAMs
+  for (unsigned i = 0; i < 4; i++) {
+    volatile uint8_t *psram_mr8 = (volatile uint8_t *)(0x58000800 + i * 0x10000000);
+    *psram_mr8 |= 0x40; // Enable x16
+  }
+
+  psram_dump_mode_regs();
+
   // Pulse GT reset now that stable 148.5 MHz clock is present at its refclk
   *R_GT_RESET = 1;
   long_delay();
@@ -389,18 +397,10 @@ int main(void) {
   uart_print("GT locked and ready");
   hdmi_dump_snk_edid();
 
-  // Enable x16 mode for all four PSRAMs
-  for (unsigned i = 0; i < 4; i++) {
-    volatile uint8_t *psram_mr8 = (volatile uint8_t *)(0x58000800 + i * 0x10000000);
-    *psram_mr8 |= 0x40; // Enable x16
-  }
-
-  psram_dump_mode_regs();
-
-  psram_test_array(0x50000000, 32 * MiB);
-  psram_test_array(0x60000000, 32 * MiB);
-  psram_test_array(0x70000000, 32 * MiB);
-  psram_test_array(0x80000000, 64 * MiB);
+  // PSRAM #0 connected directly to 'core'
+  psram_test_array(0x60000000, 32 * MiB); // PSRAM #1
+  psram_test_array(0x70000000, 32 * MiB); // PSRAM #2
+  psram_test_array(0x80000000, 64 * MiB); // PSRAM #3
 
   return 0;
 }

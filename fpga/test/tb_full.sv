@@ -130,7 +130,8 @@ module psram_model(
         fork
           begin : datarun
             forever begin
-              dev_dq  = mem_array[addr]; dev_dqs = ~dev_dqs; # (ps_clk_half_period);
+              //dev_dq  = mem_array[addr]; dev_dqs = ~dev_dqs; # (ps_clk_half_period);
+              dev_dq  = addr; dev_dqs = ~dev_dqs; # (ps_clk_half_period);
               $display(" [%m]:  mem_array[%h] = %h", addr, mem_array[addr]);
               addr = addr + 1;
             end

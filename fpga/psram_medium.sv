@@ -14,6 +14,7 @@ module psram_medium (
   output logic       cfg_ack,
   // ---- BUS interface ----
   input wire [31:0]   bus_addr,
+  input wire [7:0]    bus_len,
   input wire [31:0]   bus_wdata,
   output logic [31:0] bus_rdata,
   input wire          bus_valid,
@@ -35,13 +36,13 @@ module psram_medium (
   logic frame_start_valid;
   logic frame_stop_valid;
 
-  logic [4:0] frame_cntr;   // Running index inside the frame (starts counting from when ps_cen_ is asserted)
-  logic [4:0] frame_tx_off; // For when to disable TX (i.e. start driving ZZ)
-  logic [4:0] frame_rx_on;  // For when to enable the RX-gate
+  logic [5:0] frame_cntr;   // Running index inside the frame (starts counting from when ps_cen_ is asserted)
+  logic [5:0] frame_tx_off; // For when to disable TX (i.e. start driving ZZ)
+  logic [5:0] frame_rx_on;  // For when to enable the RX-gate
 
   // XXX: Should move into its own psram_slow_phy module
-  logic [4:0] frame_tx_off_; // For when to disable TX (i.e. start driving ZZ)
-  logic [4:0] frame_rx_on_;  // For when to enable the RX-gate
+  logic [5:0] frame_tx_off_; // For when to disable TX (i.e. start driving ZZ)
+  logic [5:0] frame_rx_on_;  // For when to enable the RX-gate
 
   logic tx_on;
   logic rx_on;
@@ -201,7 +202,7 @@ module psram_medium (
 
   localparam RX_SHIFT_LEN = 6;
   logic [15:0] rx_shift [0:RX_SHIFT_LEN-1];
-  logic [3:0] rx_cntr;
+  logic [5:0] rx_cntr;
   always_ff @(posedge clk) begin
     if (~rx_on) begin
       rx_cntr <= 0;
@@ -232,9 +233,9 @@ module psram_medium (
     S_INIT, S_GRST0, S_GRST1, S_IDLE,
     S_MODE_READ0, S_MODE_READ1,
     S_MODE_WRITE0, S_MODE_WRITE1,
-    S_SYNC_READ0, S_SYNC_READ1, S_SYNC_READ2,
+    S_SYNC_READ0, S_SYNC_READ1, S_SYNC_READ2, S_SYNC_READ3,
     S_SYNC_WRITE0, S_SYNC_WRITE1, S_SYNC_WRITE2, S_SYNC_WRITE3,
-    S_MODE_ACK, S_ACK, S_WAIT
+    S_MODE_ACK, S_WAIT
   } state_t;
   state_t state, next_state;
 
@@ -329,17 +330,21 @@ module psram_medium (
       end
       S_SYNC_READ2: begin
         bus_ack = 1;
-        if (rx_cntr == 9) begin
+        if (rx_cntr == bus_len + 1) begin
           frame_stop_valid = 1;
-          next_state = S_ACK;
+          next_state = S_SYNC_READ3;
         end
+      end
+      S_SYNC_READ3: begin
+        bus_ack = 1;
+        next_state = S_WAIT;
       end
       //
       // Sync Write
       //
       S_SYNC_WRITE0: begin
         frame_start_valid = 1;
-        frame_tx_off_ = 6 + 8;
+        frame_tx_off_ = 6 + bus_len;
         tx_load_en = 1;
         tx_load = '{8'h80, 8'h80, array_addr[31:24], array_addr[23:16], array_addr[15:8], array_addr[7:0], 8'h00, 8'h00};
         next_state = S_SYNC_WRITE1;
@@ -354,20 +359,17 @@ module psram_medium (
         bus_ack = 1;
         tx_load_en = 1;
         tx_load = '{bus_wdata[31:16], bus_wdata[15:0], 8'h00, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00};
-        if (frame_cntr == 6 + 8 - 1) begin
+        if (frame_cntr == 6 + bus_len - 1) begin
+          bus_ack = 0;
           next_state = S_SYNC_WRITE3;
         end
       end
       S_SYNC_WRITE3: begin
         frame_stop_valid = 1;
-        next_state = S_ACK;
+        next_state = S_WAIT;
       end
       S_MODE_ACK: begin
         cfg_ack = 1;
-        next_state = S_WAIT;
-      end
-      S_ACK: begin
-        bus_ack = 1;
         next_state = S_WAIT;
       end
       S_WAIT: begin

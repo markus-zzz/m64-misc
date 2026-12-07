@@ -275,6 +275,14 @@ module top #(
     .vsync(vsync)
   );
 
+  // hsync/vsync are combinational in hdmi.sv; register them before they
+  // cross into clk_sys so the synchronizers never see glitches.
+  logic hsync_q, vsync_q;
+  always_ff @(posedge clk_pixel) begin
+    hsync_q <= hsync;
+    vsync_q <= vsync;
+  end
+
   hdmi_gth_tx_top gth_tx (
     .mgtrefclk_p(hdmi_mgtrefclk_p),
     .mgtrefclk_n(hdmi_mgtrefclk_n),
@@ -386,6 +394,14 @@ module top #(
   assign hdmi_out_en = 1'b1;
   assign hdmi_tx0_oe = 1'b1;
 
+  logic [31:0] core_psram0_addr;
+  logic  [7:0] core_psram0_len;
+  logic [31:0] core_psram0_wdata;
+  logic [31:0] core_psram0_rdata;
+  logic        core_psram0_wen;
+  logic        core_psram0_req;
+  logic        core_psram0_ack;
+
   //
   // PSRAMs
   //
@@ -401,12 +417,13 @@ module top #(
     .cfg_valid(cpu_ext_valid && (cpu_ext_addr[31:24] == 8'h58)),
     .cfg_ack(psram_0_ack),
     // ---- BUS interface ----
-    .bus_addr(cpu_psram_addr),
-    .bus_wdata(cpu_psram_wdata),
-    .bus_rdata(cpu_psram_0_rdata),
-    .bus_wstrb({4{cpu_psram_wen}}),
-    .bus_valid(cpu_psram_req && (cpu_psram_addr[31:28] == 4'h5)),
-    .bus_ack(cpu_psram_0_ack),
+    .bus_addr(core_psram0_addr),
+    .bus_len(core_psram0_len),
+    .bus_wdata(core_psram0_wdata),
+    .bus_rdata(core_psram0_rdata),
+    .bus_wstrb({4{core_psram0_wen}}),
+    .bus_valid(core_psram0_req),
+    .bus_ack(core_psram0_ack),
     // ---- PSRAM pins ----
     .ps_clk(ps0_clk),
     .ps_cen(ps0_cen),
@@ -426,6 +443,7 @@ module top #(
     .cfg_ack(psram_1_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
+    .bus_len(8'h8),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_1_rdata),
     .bus_wstrb({4{cpu_psram_wen}}),
@@ -450,6 +468,7 @@ module top #(
     .cfg_ack(psram_2_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
+    .bus_len(8'h8),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_2_rdata),
     .bus_wstrb({4{cpu_psram_wen}}),
@@ -474,6 +493,7 @@ module top #(
     .cfg_ack(psram_3_ack),
     // ---- BUS interface ----
     .bus_addr(cpu_psram_addr),
+    .bus_len(8'h8),
     .bus_wdata(cpu_psram_wdata),
     .bus_rdata(cpu_psram_3_rdata),
     .bus_wstrb({4{cpu_psram_wen}}),
@@ -560,29 +580,51 @@ module top #(
     .hdmi_ddc_i2c_sca(hdmi_ddc_i2c_sca)
   );
 
-  core_top u_core_top(
+  core_fb_top u_core_top(
     .clk_sys(clk_sys),
     .clk_pixel(clk_pixel),
     .clk_audio(clk_audio),
-    .rst(rst), // clk_sys domain
-    // System domain bus interface
+    .rst(rst | gt_reset), // clk_sys domain
+    // MCU/SPI bus interface (clk_sys)
     .bus_addr(bus_addr),
     .bus_wdata(bus_wdata),
     .bus_wen(bus_wen),
-    .bus_rdata(bus_rdata),
+    .bus_rdata(/* XXX: connect to core_bus_rdata */),
     .bus_ren(bus_ren),
-    // System domain Joybus ctrlrs
-    .joybus_ctrlr_0(joybus_rdata),
-    .joybus_ctrlr_1(joybus_rdata),
-    .joybus_ctrlr_2(joybus_rdata),
-    .joybus_ctrlr_3(joybus_rdata),
-    // Video pixel domain interface
+    // PSRAM #0 Burst interface (clk_sys)
+    .psram0_burst_addr(core_psram0_addr),
+    .psram0_burst_len(core_psram0_len),
+    .psram0_burst_wdata(core_psram0_wdata),
+    .psram0_burst_rdata(core_psram0_rdata),
+    .psram0_burst_req(core_psram0_req),
+    .psram0_burst_wen(core_psram0_wen),
+    .psram0_burst_ack(core_psram0_ack),
+    // PSRAM #1 Burst interface (clk_sys)
+    .psram1_burst_addr(),
+    .psram1_burst_wdata(),
+    .psram1_burst_rdata(),
+    .psram1_burst_req(),
+    .psram1_burst_wen(),
+    .psram1_burst_ack(),
+    // PSRAM #2 Burst interface (clk_sys)
+    .psram2_burst_addr(),
+    .psram2_burst_wdata(),
+    .psram2_burst_rdata(),
+    .psram2_burst_req(),
+    .psram2_burst_wen(),
+    .psram2_burst_ack(),
+    // Joybus controllers (clk_sys)
+    .joybus0_ctrlr(joybus_rdata),
+    .joybus1_ctrlr(joybus_rdata),
+    .joybus2_ctrlr(joybus_rdata),
+    .joybus3_ctrlr(joybus_rdata),
+    // Video interface (clk_pixel)
     .cx(cx),
     .cy(cy),
-    .vsync(vsync),
-    .hsync(hsync),
+    .vsync(vsync_q),
+    .hsync(hsync_q),
     .rgb(rgb),
-    // Audio domain
+    // Audio interface (clk_audio)
     .audio_left(audio_sample_word[0]),
     .audio_right(audio_sample_word[1])
 );
