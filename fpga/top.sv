@@ -580,7 +580,7 @@ module top #(
     .hdmi_ddc_i2c_sca(hdmi_ddc_i2c_sca)
   );
 
-  core_fb_top u_core_top(
+  core_top u_core_top(
     .clk_sys(clk_sys),
     .clk_pixel(clk_pixel),
     .clk_audio(clk_audio),

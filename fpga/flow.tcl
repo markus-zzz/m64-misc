@@ -1,3 +1,10 @@
+if { $argc != 1 } {
+  puts "ERROR: Expected 1 argument: <core_name>"
+  exit 1
+}
+
+set core_name [lindex $argv 0]
+
 set outputDir ./out
 file mkdir $outputDir
 
@@ -30,9 +37,10 @@ read_verilog -sv n64_ctrl.sv
 read_verilog -sv cpuss.sv
 read_verilog -sv osd.sv
 read_verilog -sv top.sv
-read_verilog -sv core.sv
 read_verilog -sv utils.sv
 read_verilog     picorv32.v
+
+read_verilog -sv cores/$core_name/core_top.sv
 
 # Bring in the generated IP.
 read_ip ./ip/hdmi_gth_tx/hdmi_gth_tx.xci
