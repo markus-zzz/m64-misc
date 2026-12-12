@@ -1,0 +1,71 @@
+{
+  "meta": {
+    "name": "Test Core",
+    "description": "Sample core used for host-side parser testing",
+    "author": "markus-zzz",
+    "url": "https://example.com/test-core",
+    "version": "1.0.0"
+  },
+  "data": [
+    { "id": 1, "address": "0x0", "path": "/cores/test/boot.bin" },
+    { "id": 2, "address": "0x10000", "path": "/cores/test/rom.bin" },
+    { "id": 3, "address": "100000", "path": "/cores/test/bios.bin" },
+    { "id": 4, "address": 32, "path": "/cores/test/bios5.bin" }
+  ],
+  "menu": [
+   {
+     "type": "action",
+     "label": "Do Something Cool",
+     "address": "0x4000_024c",
+     "value": "0x0000_0001"
+   },
+   {
+     "type": "list",
+     "label": "Colors",
+     "address": "0x2000_1200",
+     "items": [
+      {
+        "label": "off",
+        "value": "0x0000"
+      },
+      {
+        "label": "Red",
+        "value": "0x0001"
+      },
+      {
+        "label": "Green",
+        "value": "0x0002"
+      },
+      {
+        "label": "Blue",
+        "value": "0x0003"
+      }
+     ]
+   },
+   {
+     "type": "list",
+     "label": "Candy",
+     "address": "0x2000_1000",
+     "items": [
+      {
+        "label": "none",
+        "value": "0x0000"
+      },
+      {
+        "label": "Lollipop",
+        "value": "0x1111"
+      },
+      {
+        "label": "GummyBear",
+        "value": "0x2222"
+      }
+     ]
+   },
+   {
+     "type": "browser",
+     "label": "Load Candy",
+     "basedir": "/tmp/",
+     "address": "0x1234_0000"
+   }
+  ]
+}

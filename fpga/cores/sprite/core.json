@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "name": "sprite",
+    "description": "Sprite and Audio test core",
+    "author": "markus-zzz",
+    "url": "https://example.com/test-core",
+    "version": "1.0.0"
+  },
+  "data": [
+  ],
+  "menu": [
+   {
+     "type": "browser",
+     "label": "Load Sprite Data",
+     "basedir": "/SD:/",
+     "address": "0x4000_0000"
+   },
+   {
+     "type": "browser",
+     "label": "Load Audio Data",
+     "basedir": "/SD:/",
+     "address": "0x5000_0000"
+   }
+  ]
+}
