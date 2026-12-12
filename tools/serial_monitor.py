@@ -131,7 +131,7 @@ BY_ID_DIR = "/dev/serial/by-id"
 # so they stay constant when the MCU's CDC-ACM device re-enumerates on reboot
 # (a hard-coded /dev/ttyACMn would not). The OS re-resolves the symlink on every
 # open().
-DEFAULT_MCU = f"{BY_ID_DIR}/usb-ZEPHYR_ModRetro_M64_3434511700340036-if00"
+DEFAULT_MCU = f"{BY_ID_DIR}/usb-ModRetro_ModRetro_M64_333939353434511700340036-if00"
 DEFAULT_FPGA = f"{BY_ID_DIR}/usb-FTDI_FT232R_USB_UART_AB0JTHM8-if00-port0"
 
 

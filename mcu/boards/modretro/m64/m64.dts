@@ -127,6 +127,15 @@
  * HSE: 24 MHz passive crystal across PH0-OSC_IN / PH1-OSC_OUT (no bypass).
  * PLL1: 24 MHz / M=12 = 2 MHz ref; xN=280 -> VCO 560 MHz; /P=2 -> 280 MHz SYSCLK.
  */
+/*
+ * Vcore supply. Zephyr >= 4.2 moved this from Kconfig (CONFIG_POWER_SUPPLY_*)
+ * to devicetree. "ldo" matches the old Kconfig default this board ran with.
+ * A wrong value deadlocks the chip at boot (recover via System memory boot).
+ */
+&pwr {
+	power-supply = "ldo";
+};
+
 &clk_hse {
 	clock-frequency = <DT_FREQ_M(24)>;
 	status = "okay";

@@ -23,15 +23,18 @@ manifest:
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
+    - name: stephenberry
+      url-base: https://github.com/stephenberry
 
   projects:
     - name: zephyr
       remote: zephyrproject-rtos
-      revision: v4.1.0
+      revision: v4.5.0
       import:
         # Only clone the modules required for an STM32H7 Cortex-M7 target.
         name-allowlist:
-          - cmsis          # ARM CMSIS core (required for Cortex-M)
+          - cmsis          # ARM CMSIS core (legacy CMSIS 5)
+          - cmsis_6        # ARM CMSIS 6 core (used for Cortex-M since Zephyr 4.2)
           - hal_stm32      # STM32 HAL/LL drivers (required for this SoC)
           - fatfs          # ELM-ChaN FatFs (FAT filesystem for the SD card)
           # Uncomment as needed:
@@ -40,6 +43,14 @@ manifest:
           # - hal_st       # ST sensor/component HALs
           # - littlefs     # LittleFS filesystem
           # - tinycrypt    # crypto primitives
+
+    # Glaze: header-only C++23 JSON/reflection library. Not a Zephyr module
+    # (no zephyr/module.yml); CMakeLists.txt adds its include dir directly.
+    - name: glaze
+      remote: stephenberry
+      repo-path: glaze
+      revision: v9.1.0
+      path: modules/lib/glaze
 
   self:
     # Path of THIS manifest repo within the workspace. `west init -l mcu`
