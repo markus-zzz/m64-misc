@@ -159,33 +159,31 @@ int parse_stream(std::istream &in, const char *path, JsonCore &core) {
 
 } // namespace
 
+int json_glaze_read_file(const std::string &path, JsonCore &core) {
 #ifdef __ZEPHYR__
-int json_glaze_read_file(const char *path, JsonCore &core) {
   struct fs_file_t file;
   fs_file_t_init(&file);
 
-  int rc = fs_open(&file, path, FS_O_READ);
+  int rc = fs_open(&file, path.c_str(), FS_O_READ);
   if (rc < 0) {
-    LOG_ERR("glaze: open(%s) failed (%d)", path, rc);
+    LOG_ERR("glaze: open(%s) failed (%d)", path.c_str(), rc);
     return rc;
   }
 
   int ret;
   {
     fs_istream in(&file);
-    ret = parse_stream(in, path, core);
+    ret = parse_stream(in, path.c_str(), core);
   }
 
   fs_close(&file);
   return ret;
-}
 #else
-int json_glaze_read_file(const char *path, JsonCore &core) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    LOG_ERR("glaze: open(%s) failed", path);
+    LOG_ERR("glaze: open(%s) failed", path.c_str());
     return -ENOENT;
   }
-  return parse_stream(in, path, core);
-}
+  return parse_stream(in, path.c_str(), core);
 #endif
+}

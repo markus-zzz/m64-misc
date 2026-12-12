@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "name": "framebuf",
+    "description": "Framebuffer in PSRAM",
+    "author": "markus-zzz",
+    "url": "https://example.com/test-core",
+    "version": "1.0.0"
+  },
+  "data": [
+  ],
+  "menu": [
+  ]
+}

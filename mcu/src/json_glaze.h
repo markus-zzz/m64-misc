@@ -60,4 +60,4 @@ struct JsonCore {
 /* Stream-parse a JSON file with Glaze through a small fixed-size buffer
  * (the file is never fully loaded into RAM), log the result and return it in core.
  * Returns 0 on success, negative on error. */
-int json_glaze_read_file(const char *path, JsonCore &core);
+int json_glaze_read_file(const std::string &path, JsonCore &core);

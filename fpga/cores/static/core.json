@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "name": "static",
+    "description": "Static on the screen",
+    "author": "markus-zzz",
+    "url": "https://example.com/test-core",
+    "version": "1.0.0"
+  },
+  "data": [
+  ],
+  "menu": [
+   {
+     "type": "list",
+     "label": "Annoying Noise",
+     "address": "0x3000_0000",
+     "items": [
+      {
+        "label": "off",
+        "value": "0x0000"
+      },
+      {
+        "label": "on",
+        "value": "0x0001"
+      }
+     ]
+   }
+  ]
+}

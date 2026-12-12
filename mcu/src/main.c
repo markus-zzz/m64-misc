@@ -320,17 +320,6 @@ int main(void) {
   /* Mount the SD card (non-fatal if absent). */
   (void)mount_sd();
 
-  /* Configure FPGA */
-  (void)fpga_program_path("/SD:/fpga.bin");
-
-  /* Load RISC-V firmware and boot */
-  (void)fpga_bus_write32(0x10000000, 1); // Assert RISC-V reset
-  (void)fpga_bus_write_file(0x10010000, "/SD:/bios.bin");
-  (void)fpga_bus_write32(0x10000000, 0); // Deassert RISC-V reset
-
-  /* Load OSD font */
-  (void)fpga_bus_write_file(0x10030000, "/SD:/font16x16.bin");
-
   k_wakeup(ui_tid);
   /* Nothing else to do here: the interactive shell runs in its own
    * thread on the USB CDC-ACM console. */
