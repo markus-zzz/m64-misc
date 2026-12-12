@@ -39,11 +39,11 @@ static void loadCore(Menu &core_menu, const std::string &core_dir) {
 
   /* Load RISC-V firmware and boot */
   (void)fpga_bus_write32(0x10000000, 1); // Assert RISC-V reset
-  (void)fpga_bus_write_file(0x10010000, "/SD:/bios.bin");
+  (void)fpga_bus_write_file(0x10010000, "/SD:/system/bios.bin");
   (void)fpga_bus_write32(0x10000000, 0); // Deassert RISC-V reset
 
   /* Load OSD font */
-  (void)fpga_bus_write_file(0x10030000, "/SD:/font16x16.bin");
+  (void)fpga_bus_write_file(0x10030000, "/SD:/system/font16x16.bin");
 
   //
   // Parse JSON
