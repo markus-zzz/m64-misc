@@ -248,7 +248,7 @@ module tb_full;
     // release the GT directly so that it free-runs.
     force dut.gt_reset = 1'b0;
 
-    #100_000_000;
+    #500_000_000;
     $display("[%0t] absolute timeout - finishing", $time);
     $finish;
   end

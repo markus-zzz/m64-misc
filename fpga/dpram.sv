@@ -1,7 +1,7 @@
 module dpram #(
     parameter ADDR_WIDTH = 17,
     parameter DATA_WIDTH = 16,
-    parameter DEPTH = 76800,
+    parameter DEPTH = 1 << ADDR_WIDTH,
     parameter INIT_FILE = ""     // optional $readmemh preload
 ) (
     // Write port

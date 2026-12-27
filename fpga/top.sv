@@ -584,7 +584,7 @@ module top #(
     .clk_sys(clk_sys),
     .clk_pixel(clk_pixel),
     .clk_audio(clk_audio),
-    .rst(rst | gt_reset), // clk_sys domain
+    .rst(rst | gt_reset | ~mmcm_locked), // clk_sys domain
     // MCU/SPI bus interface (clk_sys)
     .bus_addr(bus_addr),
     .bus_wdata(bus_wdata),

@@ -38,6 +38,8 @@ $ ffmpeg -f v4l2 -input_format mjpeg -framerate 30 -video_size 1920x1080 -i /dev
 Bus register map
 ================
 
+| Address     | Description          |
+|-------------|----------------------|
 | 0x1000_0000 | System ctrl (resets) |
 | 0x1000_000c | Git SHA for FPGA     |
 | 0x1000_0010 | OSD ctrl             |

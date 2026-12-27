@@ -1,14 +1,10 @@
-# -----------------------------------------------------------------------------
-# Functional simulation of the GTH-based HDMI TX with xsim.
-#
-# Creates a temporary Vivado project (needed for launch_simulation to compile
-# the unisims/secureip GT behavioral models), adds the design + generated IP +
-# testbench, and runs xsim in batch.
-#
-#   vivado -mode batch -source sim.tcl
-#
-# Waveforms and logs land in ./sim_proj/full_sim.sim/.
-# -----------------------------------------------------------------------------
+if { $argc != 1 } {
+  puts "ERROR: Expected 1 argument: <core_name>"
+  exit 1
+}
+
+set core_name [lindex $argv 0]
+
 set partName xcau15p-ffvb676-2-e
 set projDir  ./sim_proj
 
@@ -27,9 +23,15 @@ add_files ./psram_medium.sv
 add_files ./n64_ctrl.sv
 add_files ./cpuss.sv
 add_files ./osd.sv
-add_files ./core.sv
 add_files ./utils.sv
 add_files ./top.sv
+
+foreach f [lsort [glob -nocomplain cores/$core_name/*.sv]] {
+  add_files $f
+}
+foreach f [lsort [glob -nocomplain cores/$core_name/*.v]] {
+  add_files $f
+}
 
 # Generated GTH IP (add the .xci so Vivado manages its sim sources + libraries).
 if {![file exists ./ip/hdmi_gth_tx/hdmi_gth_tx.xci]} {

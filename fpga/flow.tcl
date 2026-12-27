@@ -40,7 +40,12 @@ read_verilog -sv top.sv
 read_verilog -sv utils.sv
 read_verilog     picorv32.v
 
-read_verilog -sv cores/$core_name/core_top.sv
+foreach f [lsort [glob -nocomplain cores/$core_name/*.sv]] {
+  read_verilog -sv $f
+}
+foreach f [lsort [glob -nocomplain cores/$core_name/*.v]] {
+  read_verilog $f
+}
 
 # Bring in the generated IP.
 read_ip ./ip/hdmi_gth_tx/hdmi_gth_tx.xci

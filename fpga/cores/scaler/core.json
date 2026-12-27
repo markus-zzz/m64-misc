@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "name": "scaler",
+    "description": "Video scaler test core",
+    "author": "markus-zzz",
+    "url": "https://example.com/test-core",
+    "version": "1.0.0"
+  },
+  "data": [
+  ],
+  "menu": [
+   {
+     "type": "browser",
+     "label": "Load Input Image Data",
+     "basedir": "/SD:/",
+     "address": "0x4000_0000"
+   },
+   {
+     "type": "browser",
+     "label": "Load Scaler Horizontal Coeffs",
+     "basedir": "/SD:/cores/scaler/filters_bin/",
+     "address": "0x5000_0000"
+   },
+   {
+     "type": "browser",
+     "label": "Load Scaler Vertical Coeffs",
+     "basedir": "/SD:/cores/scaler/filters_bin/",
+     "address": "0x6000_0000"
+   }
+  ]
+}

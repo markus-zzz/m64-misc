@@ -12,6 +12,10 @@ emulation.
 
 Here we will have the MCU run [Zephyr RTOS](https://www.zephyrproject.org/).
 
+## Status
+
+See [playlist](https://youtube.com/playlist?list=PLbZToHoxVI_w&si=sUClzLbeb-AZxEQK) on YouTube.
+
 ## Setup / build instructions
 
 ### Setup Zephyr
