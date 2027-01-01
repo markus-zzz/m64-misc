@@ -142,18 +142,14 @@ int parse_stream(std::istream &in, const char *path, JsonCore &core) {
     LOG_ERR("glaze: parse of %s failed (%d)", path, static_cast<int>(ec.ec));
     return -EINVAL;
   }
-
-  for (const auto &d : core.data) {
-    uint32_t addr = d.address;
-    LOG_INF("glaze: id=%u addr=0x%x", static_cast<unsigned>(d.id), static_cast<unsigned>(addr));
-  }
-
+#if 0
   std::string out;
   if (glz::write<glz::opts{.prettify = true}>(core, out)) {
     LOG_ERR("glaze: write of %s failed", path);
     return -EINVAL;
   }
   LOG_INF("glaze: %s:\n%s", path, out.c_str());
+#endif
   return 0;
 }
 

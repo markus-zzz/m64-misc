@@ -12,13 +12,13 @@
    {
      "type": "browser",
      "label": "Load Sprite Data",
-     "basedir": "/SD:/",
+     "basedir": "/",
      "address": "0x4000_0000"
    },
    {
      "type": "browser",
      "label": "Load Audio Data",
-     "basedir": "/SD:/",
+     "basedir": "/",
      "address": "0x5000_0000"
    }
   ]

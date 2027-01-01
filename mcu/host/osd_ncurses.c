@@ -12,7 +12,7 @@
 #include "osd.h"
 #include "osd_host.h"
 
-#define OSD_ROWS ODS_HEIGHT
+#define OSD_ROWS OSD_HEIGHT
 #define ORIGIN_Y 1
 #define ORIGIN_X 1
 

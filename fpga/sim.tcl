@@ -13,18 +13,8 @@ create_project full_sim $projDir -part $partName -force
 
 # Design sources.
 add_files [glob ./hdmi/src/*.sv]
-add_files ./hdmi_gth_tx_wrapper.sv
-add_files ./picorv32.v
-add_files ./dpram.sv
-add_files ./spram.sv
-add_files ./spi_slow.sv
-add_files ./psram_slow.sv
-add_files ./psram_medium.sv
-add_files ./n64_ctrl.sv
-add_files ./cpuss.sv
-add_files ./osd.sv
-add_files ./utils.sv
-add_files ./top.sv
+add_files [glob ./system/*.sv]
+add_files [glob ./system/*.v]
 
 foreach f [lsort [glob -nocomplain cores/$core_name/*.sv]] {
   add_files $f

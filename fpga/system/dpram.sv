@@ -5,13 +5,13 @@ module dpram #(
     parameter INIT_FILE = ""     // optional $readmemh preload
 ) (
     // Write port
-    input  logic                    wr_clk,
-    input  logic                    wr_en,
-    input  logic [ADDR_WIDTH-1:0]   wr_addr,
-    input  logic [DATA_WIDTH-1:0]   wr_data,
+    input   wire                    wr_clk,
+    input   wire                    wr_en,
+    input   wire [ADDR_WIDTH-1:0]   wr_addr,
+    input   wire [DATA_WIDTH-1:0]   wr_data,
     // Read port
-    input  logic                    rd_clk,
-    input  logic [ADDR_WIDTH-1:0]   rd_addr,
+    input   wire                    rd_clk,
+    input   wire [ADDR_WIDTH-1:0]   rd_addr,
     output logic [DATA_WIDTH-1:0]   rd_data
 );
 

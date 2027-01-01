@@ -300,7 +300,7 @@ SHELL_CMD_REGISTER(m64, &m64_cmds, "M64 specific commands.", NULL);
 
 SHELL_CMD_ARG_REGISTER(source, NULL, "source <path to .sh file>", cmd_source, 2, 0);
 
-extern k_tid_t ui_tid;
+extern k_tid_t app_tid;
 
 int main(void) {
   leds_setup_pins();
@@ -320,7 +320,7 @@ int main(void) {
   /* Mount the SD card (non-fatal if absent). */
   (void)mount_sd();
 
-  k_wakeup(ui_tid);
+  k_wakeup(app_tid);
   /* Nothing else to do here: the interactive shell runs in its own
    * thread on the USB CDC-ACM console. */
   return 0;

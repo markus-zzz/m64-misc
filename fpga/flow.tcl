@@ -22,23 +22,10 @@ if {![file exists ./ip/hdmi_gth_tx/hdmi_gth_tx.xci]} {
     source ./gen_gth.tcl
 }
 
-# HDMI library sources.
-set hdmi_srcs [glob ./hdmi/src/*.sv]
-
 # Verilog defines are passed to synth_design below via -verilog_define.
-read_verilog -sv $hdmi_srcs
-read_verilog -sv hdmi_gth_tx_wrapper.sv
-read_verilog -sv dpram.sv
-read_verilog -sv spram.sv
-read_verilog -sv spi_slow.sv
-read_verilog -sv psram_slow.sv
-read_verilog -sv psram_medium.sv
-read_verilog -sv n64_ctrl.sv
-read_verilog -sv cpuss.sv
-read_verilog -sv osd.sv
-read_verilog -sv top.sv
-read_verilog -sv utils.sv
-read_verilog     picorv32.v
+read_verilog -sv [glob ./hdmi/src/*.sv]
+read_verilog -sv [glob ./system/*.sv]
+read_verilog     ./system/picorv32.v
 
 foreach f [lsort [glob -nocomplain cores/$core_name/*.sv]] {
   read_verilog -sv $f

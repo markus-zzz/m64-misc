@@ -179,7 +179,7 @@ module video_scaler #(
 
   always_ff @(posedge clk_pixel) begin
     if (rst | out_sof) vphase_acc <= 0;
-    else if (cntr == OUTPUT_WIDTH_PX - 1) vphase_acc <= next_vphase_acc;
+    else if (out_eol) vphase_acc <= next_vphase_acc;
   end
 
   logic [2:0] linefill_idx;
@@ -191,7 +191,7 @@ module video_scaler #(
       linefill_idx <= 0;
       linefill_act <= 1;
     end
-    else if (cntr == OUTPUT_WIDTH_PX - 1) begin
+    else if (out_eol) begin
       linefill_act <= 0;
       if (vphase_acc[PHASE_BITS+PHASE_SUB_BITS] ^ next_vphase_acc[PHASE_BITS+PHASE_SUB_BITS]) begin
         linefill_act <= 1;
@@ -284,11 +284,10 @@ module video_scaler #(
   logic [$clog2(OUTPUT_WIDTH_PX)-1:0] cntr;
   always_ff @(posedge clk_pixel) begin
     if (out_eol) cntr <= 0;
-    else if (cntr == OUTPUT_WIDTH_PX - 1) cntr <= 0;
-    else cntr <= cntr + 1;
+    else if (cntr < OUTPUT_WIDTH_PX) cntr <= cntr + 1;
   end
 
-  assign hphase_inc = (1 << (PHASE_BITS + PHASE_SUB_BITS)) / (OUTPUT_WIDTH_PX / INPUT_WIDTH_PX);
-  assign vphase_inc = (1 << (PHASE_BITS + PHASE_SUB_BITS)) / (OUTPUT_HEIGHT_PX / INPUT_HEIGHT_PX);
+  assign hphase_inc = ((1 << (PHASE_BITS + PHASE_SUB_BITS)) * INPUT_WIDTH_PX) / OUTPUT_WIDTH_PX;
+  assign vphase_inc = ((1 << (PHASE_BITS + PHASE_SUB_BITS)) * INPUT_HEIGHT_PX) / OUTPUT_HEIGHT_PX;
 
 endmodule

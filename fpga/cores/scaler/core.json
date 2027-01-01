@@ -12,19 +12,19 @@
    {
      "type": "browser",
      "label": "Load Input Image Data",
-     "basedir": "/SD:/",
+     "basedir": "/",
      "address": "0x4000_0000"
    },
    {
      "type": "browser",
      "label": "Load Scaler Horizontal Coeffs",
-     "basedir": "/SD:/cores/scaler/filters_bin/",
+     "basedir": "/cores/scaler/filters_bin/",
      "address": "0x5000_0000"
    },
    {
      "type": "browser",
      "label": "Load Scaler Vertical Coeffs",
-     "basedir": "/SD:/cores/scaler/filters_bin/",
+     "basedir": "/cores/scaler/filters_bin/",
      "address": "0x6000_0000"
    }
   ]

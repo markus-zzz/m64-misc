@@ -1,7 +1,8 @@
-#ifndef M64_MENU_HPP__
-#define M64_MENU_HPP__
+#ifndef M64_UI_HPP__
+#define M64_UI_HPP__
 
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -9,9 +10,40 @@
 #include <utility>
 #include <vector>
 
-namespace m64 {
+extern "C" {
+#include "osd.h"
+}
+
+namespace UI {
 
 class Menu;
+
+class Screen {
+public:
+  Screen(Screen *parent, std::string title) : parent_(parent), title_(std::move(title)) {}
+  virtual ~Screen() = default;
+
+  Screen *parent() const { return parent_; }
+  const std::string &title() const { return title_; }
+
+  virtual void up() {}
+  virtual void down() {}
+  virtual void select() {}
+  virtual bool back() { return false; } // return true if back is handled internally
+
+  virtual void prologue() {}
+  virtual void epilogue() {}
+
+  // Default renders banner + items through the OSD; subclasses may override.
+  virtual void draw() const;
+
+  static constexpr unsigned cBannerRows = 3;
+  static constexpr unsigned cVisibleRows = OSD_HEIGHT - (cBannerRows + 1);
+
+private:
+  Screen *parent_;
+  std::string title_;
+};
 
 // Abstract base for everything shown in a Menu.
 class MenuItem {
@@ -76,13 +108,10 @@ private:
   std::size_t optIdx_ = 0;
 };
 
-class Menu {
+class Menu : public Screen {
 public:
-  Menu(Menu *parent, std::string title) : parent_(parent), title_(std::move(title)) {}
+  Menu(Screen *parent, std::string title) : Screen(parent, std::move(title)) {}
   virtual ~Menu() = default;
-
-  Menu *parent() const { return parent_; }
-  const std::string &title() const { return title_; }
 
   // Constructs an item of type T and appends it. T must be given explicitly.
   template <typename T, typename... Args> T &addItem(Args &&...args) {
@@ -106,42 +135,64 @@ public:
   virtual void draw() const;
 
 private:
-  Menu *parent_;
-  std::string title_;
   std::vector<std::unique_ptr<MenuItem>> items_;
   std::size_t curr_ = 0;
 };
 
 // Lists the entries of a directory; selecting one calls the open callback with its path.
 // Counterpart of action_fs_browse in src/osd.c.
-class MenuFileBrowser : public Menu {
+class FileBrowser : public Screen {
 public:
   using OpenFn = std::function<void(const std::string &path)>;
 
-  MenuFileBrowser(Menu *parent, std::string title) : Menu(parent, std::move(title)) {}
+  FileBrowser(Screen *parent, std::string title, const std::string &basedir,
+              const std::vector<std::string> &extensions, OpenFn onOpen)
+      : Screen(parent, std::move(title)), basedir_(basedir), extensions_(extensions),
+        onOpen_(onOpen) {}
 
-  // Repopulates the menu from basedir. Call before making this menu current.
-  // If extensions is non-empty, only entries with one of those extensions are listed
-  // (compared case-insensitively, leading dot optional: "bin" or ".bin"). Empty lists all.
-  void browse(const std::string &basedir, const std::vector<std::string> &extensions,
-              OpenFn onOpen);
+  void up() override;
+  void down() override;
+  void select() override;
+  bool back() override;
+
+  void draw() const override;
+
+  void prologue() override;
+  void epilogue() override;
+
+private:
+  void browse();
+
+  std::filesystem::path basedir_;
+  std::vector<std::string> extensions_;
+  std::filesystem::path currdir_;
+  OpenFn onOpen_;
+
+  std::vector<std::string> dir_entries_;
+  std::vector<std::string> file_entries_;
+  unsigned curridx_; // Into combined {dir_entries_, file_entries_}
+  unsigned offset_;  // ditto
 };
 
-// Owns all menus and tracks which one is active.
-class MenuSystem {
+// Owns all Screens and tracks which one is active.
+class UserInterface {
 public:
-  // The first menu created becomes the root and the initial current menu.
-  template <typename T = Menu, typename... Args> T &create(Menu *parent, Args &&...args) {
-    auto menu = std::make_unique<T>(parent, std::forward<Args>(args)...);
-    T &ref = *menu;
-    menus_.push_back(std::move(menu));
+  template <typename T, typename... Args> T &create(Screen *parent, Args &&...args) {
+    auto screen = std::make_unique<T>(parent, std::forward<Args>(args)...);
+    T &ref = *screen;
+    screens_.push_back(std::move(screen));
     if (!current_)
       current_ = &ref;
     return ref;
   }
 
-  Menu *current() const { return current_; }
-  void jumpTo(Menu &menu) { current_ = &menu; }
+  Screen *current() const { return current_; }
+  void jumpTo(Screen &screen) {
+    if (current_)
+      current_->epilogue();
+    current_ = &screen;
+    current_->prologue();
+  }
 
   void draw() const;
   void up() {
@@ -157,15 +208,20 @@ public:
       current_->select();
   }
   void back() {
-    if (current_ && current_->parent())
-      current_ = current_->parent();
+    if (current_) {
+      if (!current_->back()) {
+        if (current_->parent()) {
+          current_ = current_->parent();
+        }
+      }
+    }
   }
 
 private:
-  std::vector<std::unique_ptr<Menu>> menus_;
-  Menu *current_ = nullptr;
+  std::vector<std::unique_ptr<Screen>> screens_;
+  Screen *current_ = nullptr;
 };
 
-} // namespace m64
+} // namespace UI
 
 #endif

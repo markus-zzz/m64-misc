@@ -1,240 +1,205 @@
+#include "ui.h"
+
 extern "C" {
-#include "fpga_prg.h"
-#include "fpga_spi.h"
-#include "leds.h"
 #include "osd.h"
-#include <stdlib.h>
-#include <string.h>
+#ifdef __ZEPHYR__
 #include <zephyr/fs/fs.h>
-#include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
+#endif
 }
 
-#include "json_glaze.h"
-#include "menu.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
 
-#define UI_STACK_SIZE 4096
-#define UI_PRIO 5
+namespace UI {
 
-#define N64_CTRLR_START 0x10000000
-#define N64_CTRLR_A 0x80000000
-#define N64_CTRLR_B 0x40000000
-#define N64_CTRLR_DPAD_UP 0x08000000
-#define N64_CTRLR_DPAD_DOWN 0x04000000
-#define N64_CTRLR_DPAD_LEFT 0x02000000
-#define N64_CTRLR_DPAD_RIGHT 0x01000000
+void Screen::draw() const {
+  // Draw Screen Banner
+  osd_printf(0, 1, " %s", title().c_str());
+  for (unsigned i = 0; i < cBannerRows; i++)
+    osd_invert(0, i, OSD_WIDTH);
+}
 
-using namespace m64;
+std::string MenuItemList::text() const {
+  if (opts_.empty())
+    return str();
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "%-30s <%s>", str().c_str(), opts_[optIdx_].c_str());
+  return buf;
+}
 
-static int osd_active = 0;
+void MenuItemList::select() {
+  if (!opts_.empty())
+    optIdx_ = (optIdx_ + 1) % opts_.size();
+  if (action_)
+    action_(*this);
+}
 
-static MenuSystem sys;
+void Menu::clearItems() {
+  items_.clear();
+  curr_ = 0;
+}
 
-static void loadCore(Menu &core_menu, const std::string &core_dir) {
-  //
-  // Load bitstream into FPGA
-  //
-  /* Configure FPGA */
-  (void)fpga_program_path((core_dir + "/fpga.bin").c_str());
+const MenuItem *Menu::currentItem() const {
+  return curr_ < items_.size() ? items_[curr_].get() : nullptr;
+}
+MenuItem *Menu::currentItem() { return curr_ < items_.size() ? items_[curr_].get() : nullptr; }
 
-  /* Load RISC-V firmware and boot */
-  (void)fpga_bus_write32(0x10000000, 1); // Assert RISC-V reset
-  (void)fpga_bus_write_file(0x10010000, "/SD:/system/bios.bin");
-  (void)fpga_bus_write32(0x10000000, 0); // Deassert RISC-V reset
+void Menu::up() {
+  if (curr_ > 0)
+    curr_--;
+}
 
-  /* Load OSD font */
-  (void)fpga_bus_write_file(0x10030000, "/SD:/system/font16x16.bin");
+void Menu::down() {
+  if (curr_ + 1 < items_.size())
+    curr_++;
+}
 
-  //
-  // Parse JSON
-  //
-  JsonCore core;
-  json_glaze_read_file(core_dir + "/core.json", core);
+void Menu::select() {
+  if (MenuItem *item = currentItem())
+    item->select();
+}
 
-  //
-  // Populate Core Menu from JSON
-  //
-  core_menu.clearItems();
-  for (const auto &it : core.menu) {
-    // JsonMenuItemAction
-    if (auto *jAction = std::get_if<JsonMenuItemAction>(&it)) {
-      auto onAction = [jAction](MenuItemAction &) {
-        fpga_bus_write32(jAction->address, jAction->value);
-      };
-      core_menu.addItem<MenuItemAction>(jAction->label, onAction);
-    }
-    // JsonMenuItemList
-    else if (auto *jList = std::get_if<JsonMenuItemList>(&it)) {
-      std::vector<std::string> itemLabels;
-      std::vector<uint32_t> itemValues;
-      for (auto &item : jList->items) {
-        itemLabels.push_back(item.label);
-        itemValues.push_back(item.value);
-      }
-      uint32_t address = jList->address;
-      auto onAction = [address, itemValues](MenuItemList &item) {
-        fpga_bus_write32(address, itemValues[item.optIndex()]);
-      };
-      core_menu.addItem<MenuItemList>(jList->label, itemLabels, onAction);
-    }
-    // JsonMenuItemBrowser
-    else if (auto *jBrowser = std::get_if<JsonMenuItemBrowser>(&it)) {
-      MenuFileBrowser &browser =
-          sys.create<MenuFileBrowser>(&core_menu, jBrowser->label + " - Browser");
-      auto onAction = [&browser, address = jBrowser->address, basedir = jBrowser->basedir,
-                       extensions = jBrowser->extensions](MenuItemAction &) {
-        auto onOpen = [address](const std::string &path) {
-          fpga_bus_write_file(address, path.c_str());
-          sys.back();
-        };
-        browser.browse(basedir, extensions, onOpen);
-        sys.jumpTo(browser);
-      };
-      core_menu.addItem<MenuItemAction>(jBrowser->label, onAction);
-    }
+void Menu::draw() const {
+  Screen::draw();
+  // Items
+  unsigned row = cBannerRows + 1;
+  for (std::size_t i = 0; i < items_.size(); i++, row++) {
+    osd_printf(0, row, "%s", items_[i]->text().c_str());
+    if (i == curr_)
+      osd_invert(0, row, OSD_WIDTH);
   }
-  core_menu.addItem<MenuItemAction>("Reset Core",
-                                    [&](MenuItemAction &) { /* Reset the current core */ });
 }
 
-static void ui_thread(void *p1, void *p2, void *p3) {
+static std::string normExt(std::string ext) {
+  if (!ext.empty() && ext[0] == '.')
+    ext.erase(0, 1);
+  std::transform(ext.begin(), ext.end(), ext.begin(),
+                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return ext;
+}
 
-  std::vector<std::pair<std::string, std::string>> cores_installed;
+void FileBrowser::browse() {
+  std::vector<std::string> exts;
+  for (const auto &e : extensions_)
+    exts.push_back(normExt(e));
+  std::error_code ec;
 
-  //
-  // Find Installed Cores
-  //
-  std::string cores_dir("/SD:/cores/");
+  curridx_ = 0;
+  offset_ = 0;
+  dir_entries_.clear();
+  file_entries_.clear();
+#ifdef __ZEPHYR__
   struct fs_dir_t zdp;
   fs_dir_t_init(&zdp);
-  if (0 == fs_opendir(&zdp, cores_dir.c_str())) {
+  if (0 == fs_opendir(&zdp, currdir_.c_str())) {
     struct fs_dirent entry;
     while (1) {
       if (fs_readdir(&zdp, &entry) != 0)
         break;
       if (entry.name[0] == 0)
         break;
-      std::string core_name(entry.name);
-      std::string core_dir = cores_dir + core_name;
-
-      JsonCore core_json;
-      if (json_glaze_read_file(core_dir + "/core.json", core_json) != 0)
-        continue;
-
-      cores_installed.push_back(std::make_pair(core_json.meta.name, core_dir));
+      if (entry.type == FS_DIR_ENTRY_DIR) {
+        dir_entries_.push_back(std::string(entry.name));
+      } else {
+        // XXX: also filter on extension
+        file_entries_.push_back(std::string(entry.name));
+      }
     }
     fs_closedir(&zdp);
   }
-
-  Menu &main_menu = sys.create(nullptr, "Main Menu");
-  Menu &load_menu = sys.create(&main_menu, "Core Browser");
-  Menu &core_menu = sys.create(&main_menu, "Core Menu");
-  Menu &sett_menu = sys.create(&main_menu, "Settings Menu");
-  Menu &tool_menu = sys.create(&main_menu, "Tools Menu");
-
-  //
-  // Populate Main Menu
-  //
-  main_menu.addItem<MenuItemAction>("Load Core", [&](MenuItemAction &) { sys.jumpTo(load_menu); });
-  main_menu.addItem<MenuItemAction>("Core Control",
-                                    [&](MenuItemAction &) { sys.jumpTo(core_menu); });
-  main_menu.addItem<MenuItemAction>("Settings", [&](MenuItemAction &) { sys.jumpTo(sett_menu); });
-  main_menu.addItem<MenuItemAction>("Tools", [&](MenuItemAction &) { sys.jumpTo(tool_menu); });
-  main_menu.addItem<MenuItemAction>("Restart",
-                                    [&](MenuItemAction &) { sys_reboot(SYS_REBOOT_COLD); });
-  main_menu.addItem<MenuItemAction>("Power Off",
-                                    [&](MenuItemAction &) { sys_reboot(SYS_REBOOT_COLD); });
-
-  //
-  // Populate Settings Menu
-  //
-  for (int port = 0; port < 4; port++) {
-    sett_menu.addItem<MenuItemList>(
-        "LED Color Controller Port #" + std::to_string(port),
-        std::vector<std::string>{"off", "red", "green", "blue"}, [port](MenuItemList &item) {
-          const uint32_t colors_rgb[] = {0x000000, 0xff0000, 0x00ff00, 0x0000ff};
-          leds_set_ctrl(port, colors_rgb[item.optIndex()]);
-        });
+#else
+  for (std::filesystem::directory_iterator it(currdir_, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    if (it->is_directory()) {
+      dir_entries_.push_back(it->path().filename().string());
+    } else if (it->is_regular_file()) {
+      if (exts.empty() || std::find(exts.begin(), exts.end(),
+                                    normExt(it->path().extension().string())) != exts.end())
+        file_entries_.push_back(it->path().filename().string());
+    }
   }
+#endif
+  std::sort(dir_entries_.begin(), dir_entries_.end());
+  std::sort(file_entries_.begin(), file_entries_.end());
+}
 
-  //
-  // Populate Load Core Menu
-  //
-  for (auto &core : cores_installed) {
-    load_menu.addItem<MenuItemAction>(
-        core.first, [core_dir = core.second, &main_menu, &core_menu](MenuItemAction &item) {
-          loadCore(core_menu, core_dir);
-          sys.jumpTo(main_menu);
-          osd_active = false;
-        });
-  }
+void FileBrowser::prologue() {
+  currdir_ = basedir_;
+  browse();
+}
 
-  //
-  // Load first installed Core
-  //
-  loadCore(core_menu, cores_installed[0].second);
+void FileBrowser::epilogue() {
+  // Deallocate the loaded directory
+  dir_entries_.clear();
+  file_entries_.clear();
+}
 
-  //
-  // Run UI Main Loop
-  //
-  int64_t next = k_uptime_get();
-  uint32_t ctrlr_prev = 0;
-  while (1) {
-    next += 100;
-    k_sleep(K_TIMEOUT_ABS_MS(next)); /* absolute deadline: no drift */
-    /* do the poll here */
-    uint32_t ctrlr_curr;
-    (void)fpga_bus_read32(0x10000104, &ctrlr_curr);
-    if (ctrlr_curr == 0xffffffff)
-      continue; // No ctrlr connected
+void FileBrowser::draw() const {
+  Screen::draw();
+  // Items
+  unsigned row = cBannerRows + 1;
 
-    // Handle auto-repeat for navigation keys
-    static uint32_t navigation_keys_prev = 0;
-    static uint64_t navigation_timeout;
-    const uint32_t navigation_mask = 0x0f000000;
-    uint32_t navigation_keys = ctrlr_curr & navigation_mask;
-    uint64_t uptime = k_uptime_get();
-    if (navigation_keys) {
-      if (navigation_keys_prev != navigation_keys) {
-        navigation_timeout = uptime + 600; // initial delay
-      } else if (uptime >= navigation_timeout) {
-        // Fake a pos-edge
-        ctrlr_prev &= ~navigation_keys;
-        navigation_timeout = uptime + 200; // repeat delay
-      }
-    }
-    navigation_keys_prev = navigation_keys;
-
-    uint32_t ctrlr_down_edge = ~ctrlr_prev & ctrlr_curr;
-
-    if (ctrlr_down_edge & N64_CTRLR_START) {
-      osd_active = !osd_active;
-      osd_enable(osd_active);
+  unsigned idx = offset_;
+  while (row < cBannerRows + 1 + cVisibleRows) {
+    if (idx < dir_entries_.size()) {
+      osd_printf(0, row, "%-56s <DIR>", dir_entries_[idx].c_str());
+    } else if (idx < dir_entries_.size() + file_entries_.size()) {
+      osd_printf(0, row, "%s", file_entries_[idx - dir_entries_.size()].c_str());
     }
 
-    if (osd_active) {
-      if (ctrlr_down_edge & N64_CTRLR_DPAD_UP) {
-        sys.up();
-      }
-      if (ctrlr_down_edge & N64_CTRLR_DPAD_DOWN) {
-        sys.down();
-      }
-      if (ctrlr_down_edge & N64_CTRLR_A) {
-        sys.select();
-      }
-      if (ctrlr_down_edge & N64_CTRLR_B) {
-        sys.back();
-      }
-
-      sys.draw();
+    if (idx == curridx_) {
+      osd_invert(0, row, OSD_WIDTH);
     }
-
-    ctrlr_prev = ctrlr_curr;
+    idx++;
+    row++;
   }
 }
 
-extern "C" {
-/* const has internal linkage in C++; force external linkage for main.c. */
-extern const k_tid_t ui_tid;
-K_THREAD_DEFINE(ui_tid, UI_STACK_SIZE, ui_thread, NULL, NULL, NULL, UI_PRIO, 0, K_TICKS_FOREVER);
+void FileBrowser::up() {
+  if (curridx_ > 0) {
+    curridx_--;
+    if (curridx_ < offset_) {
+      offset_--;
+    }
+  }
 }
+void FileBrowser::down() {
+  if (curridx_ + 1 < dir_entries_.size() + file_entries_.size()) {
+    curridx_++;
+    if (curridx_ >= offset_ + cVisibleRows) {
+      offset_++;
+    }
+  }
+}
+
+void FileBrowser::select() {
+  if (curridx_ < dir_entries_.size()) {
+    auto &dir = dir_entries_[curridx_];
+    currdir_ = (std::filesystem::path(currdir_) / dir).string();
+    browse();
+  } else {
+    auto &file = file_entries_[curridx_ - dir_entries_.size()];
+    std::string path = (std::filesystem::path(currdir_) / file).string();
+    onOpen_(path);
+  }
+}
+
+bool FileBrowser::back() {
+  if (currdir_ != basedir_) {
+    currdir_ = (currdir_ / "..").lexically_normal();
+    browse();
+    return true;
+  }
+  return false;
+}
+
+void UserInterface::draw() const {
+  osd_clear();
+  if (current_)
+    current_->draw();
+  osd_flush();
+}
+
+} // namespace UI
